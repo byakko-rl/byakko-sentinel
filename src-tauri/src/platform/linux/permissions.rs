@@ -258,9 +258,55 @@ impl AuditCheck for PermissionsAudit {
             });
         }
 
-        // 5. Transparently disclose sudoers content limitation when not root
+        // 5. Inspect /etc/sudoers and /etc/sudoers.d/* when privileged, or disclose limitation
         let mut status = ModuleExecutionStatus::Completed;
-        if !is_root {
+        if is_root {
+            let (nopasswd_lines, files_checked) = inspect_sudoers_for_nopasswd();
+            if !nopasswd_lines.is_empty() {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "PERMISSIONS_SUDOERS_NOPASSWD_FOUND".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::Medium,
+                    status: FindingStatus::Warn,
+                    title: format!(
+                        "{} passwordless sudo (NOPASSWD) rule(s) detected",
+                        nopasswd_lines.len()
+                    ),
+                    description: "One or more rules in /etc/sudoers or /etc/sudoers.d/ allow executing elevated commands without a password prompt.".to_string(),
+                    technical_evidence: format!(
+                        "Inspected {} file(s).\nMatching NOPASSWD directives:\n{}",
+                        files_checked,
+                        nopasswd_lines.join("\n")
+                    ),
+                    potential_impact: "Any compromise of a covered user session can run the permitted commands as root without re-authentication.".to_string(),
+                    recommended_action: "Review each NOPASSWD entry with `sudo visudo` and remove any rule that is no longer strictly necessary.".to_string(),
+                    component: "/etc/sudoers".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "count": nopasswd_lines.len() }),
+                });
+            } else {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "PERMISSIONS_SUDOERS_OK".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "No passwordless sudo (NOPASSWD) rules detected".to_string(),
+                    description: format!(
+                        "Inspected {files_checked} sudoers configuration file(s) with elevated privileges; no active NOPASSWD rules were found."
+                    ),
+                    technical_evidence: format!(
+                        "Inspected {files_checked} sudoers file(s) (/etc/sudoers and /etc/sudoers.d/*): 0 active NOPASSWD lines."
+                    ),
+                    potential_impact: "Sudo elevation requires password verification.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "/etc/sudoers".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "filesChecked": files_checked }),
+                });
+            }
+        } else {
             status = ModuleExecutionStatus::Partial;
             limitations.push(
                 "Contents of /etc/sudoers and /etc/sudoers.d/ (e.g., NOPASSWD rules) cannot be audited without root privileges.".to_string(),
@@ -334,6 +380,53 @@ pub(crate) fn parse_uid_zero_accounts(passwd_content: &str) -> Vec<String> {
     accounts
 }
 
+fn inspect_sudoers_for_nopasswd() -> (Vec<String>, usize) {
+    let mut matches = Vec::new();
+    let mut files_checked = 0_usize;
+
+    let mut files: Vec<PathBuf> = vec![PathBuf::from("/etc/sudoers")];
+    if let Ok(entries) = fs::read_dir("/etc/sudoers.d") {
+        let mut extras: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && !p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.ends_with('~') || n.contains('.'))
+                        .unwrap_or(true)
+            })
+            .collect();
+        extras.sort();
+        files.extend(extras);
+    }
+
+    for path in files {
+        if let Ok(content) = fs::read_to_string(&path) {
+            files_checked += 1;
+            let label = path.display().to_string();
+            matches.extend(find_nopasswd_lines(&content, &label));
+        }
+    }
+
+    (matches, files_checked)
+}
+
+pub(crate) fn find_nopasswd_lines(content: &str, source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (idx, raw) in content.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.contains("NOPASSWD:") || line.contains("NOPASSWD ") {
+            found.push(format!("{source}:{}: {line}", idx + 1));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +444,13 @@ mod tests {
     fn detects_extra_uid_zero_accounts() {
         let sample = "root:x:0:0:root:/root:/bin/bash\nbackdoor:x:0:0::/root:/bin/sh\nuser:x:1000:1000::/home/user:/bin/bash\n";
         assert_eq!(parse_uid_zero_accounts(sample), vec!["root", "backdoor"]);
+    }
+
+    #[test]
+    fn detects_nopasswd_rules_and_ignores_comments() {
+        let sample = "# %sudo ALL=(ALL) NOPASSWD: ALL\nalice ALL=(ALL) NOPASSWD: /usr/bin/systemctl\nbob ALL=(ALL) ALL\n";
+        let hits = find_nopasswd_lines(sample, "/etc/sudoers.d/custom");
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].contains("alice"));
     }
 }

@@ -2,6 +2,17 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.2.0] - 2026-12-23
+
+### On-Demand Privileged Audit (Polkit / pkexec)
+- Added a strictly read-only CLI `--privileged-probe <modules>` mode in `byakko-sentinel` invoked one-shot via `/usr/bin/pkexec` while keeping the desktop GUI permanently unprivileged.
+- Enhanced Linux modules when running in privileged probe mode:
+  - Firewall: inspects live `ufw status verbose` rules and flags permissive `allow (incoming)` default policies.
+  - Network Exposure: reveals all root-owned listening process names via `ss -tulnp`.
+  - User Permissions: audits `/etc/sudoers` and `/etc/sudoers.d/*` for active `NOPASSWD` rules.
+  - System Security Configuration: appends live `aa-status` AppArmor profile enforcement summary.
+- Added transparent `ElevatedAuditModal` accessible from Settings and Security Audit with per-module checkboxes, an editable & copyable terminal command preview, safe Polkit cancellation handling, and full EN/RU localization.
+
 ## [0.1.2] - 2026-12-22
 
 ### UX, VPN Safety & Signed Auto-Updater

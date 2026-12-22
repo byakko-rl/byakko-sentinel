@@ -5,6 +5,7 @@ import {
   Download,
   FolderOpen,
   Globe,
+  KeyRound,
   Loader2,
   Lock,
   RefreshCw,
@@ -30,6 +31,7 @@ interface SettingsPageProps {
   storageStats: StorageStats | null;
   appVersion: string;
   canUseDesktopRuntime: boolean;
+  onOpenElevatedAudit: () => void;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
 }
 
@@ -46,6 +48,7 @@ export function SettingsPage({
   storageStats,
   appVersion,
   canUseDesktopRuntime,
+  onOpenElevatedAudit,
   onSavePreferences,
 }: SettingsPageProps) {
   const { t } = useI18n();
@@ -411,6 +414,33 @@ export function SettingsPage({
           </div>
         </Card>
       </form>
+
+      {/* Elevated Audit (On-Demand Root via Polkit) */}
+      <Card className="p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3 max-w-2xl">
+            <KeyRound className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#E6EDF3]">
+                {t("settings.rootAccessTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
+                {t("settings.rootAccessDescription")}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!canUseDesktopRuntime}
+            onClick={onOpenElevatedAudit}
+            className="inline-flex items-center gap-2 rounded-lg border border-[#3B82F6]/40 bg-[#17263D] px-4 py-2 text-xs font-medium text-[#93C5FD] hover:bg-[#1E3352] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>{t("settings.rootAccessAction")}</span>
+          </button>
+        </div>
+      </Card>
 
       {/* Local Storage Info */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

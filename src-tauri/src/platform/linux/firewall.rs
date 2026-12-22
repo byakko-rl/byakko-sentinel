@@ -100,27 +100,51 @@ impl AuditCheck for FirewallAudit {
                     Ok(out) if out.success() => {
                         let parsed = parse_ufw_verbose_status(&out.stdout);
                         if parsed.active {
-                            findings.push(Finding {
-                                id: Uuid::new_v4().to_string(),
-                                rule_id: "FIREWALL_UFW_ACTIVE".to_string(),
-                                module: ModuleId::Firewall,
-                                severity: Severity::Informational,
-                                status: FindingStatus::Pass,
-                                title: "UFW host firewall is active".to_string(),
-                                description: "Uncomplicated Firewall (UFW) is actively enforcing packet filtering rules in the kernel.".to_string(),
-                                technical_evidence: format!(
-                                    "Detected tools: {}\nufw.service: enabled={}, active={}\n\n{}",
-                                    detected_tools.join(", "),
-                                    service_enabled,
-                                    service_active,
-                                    out.stdout.trim()
-                                ),
-                                potential_impact: "Incoming network traffic is filtered according to the active UFW policy.".to_string(),
-                                recommended_action: "Periodically review allowed rules with `sudo ufw status numbered`.".to_string(),
-                                component: "ufw".to_string(),
-                                requires_elevation: false,
-                                params: json!({ "tools": detected_tools }),
-                            });
+                            if parsed.default_incoming_allow {
+                                findings.push(Finding {
+                                    id: Uuid::new_v4().to_string(),
+                                    rule_id: "FIREWALL_UFW_DEFAULT_ALLOW".to_string(),
+                                    module: ModuleId::Firewall,
+                                    severity: Severity::High,
+                                    status: FindingStatus::Fail,
+                                    title: "UFW is active, but default incoming policy is set to allow".to_string(),
+                                    description: "UFW is running, however its default incoming policy permits unsolicited inbound traffic unless explicitly denied.".to_string(),
+                                    technical_evidence: format!(
+                                        "Detected tools: {}\nufw.service: enabled={}, active={}\n\n{}",
+                                        detected_tools.join(", "),
+                                        service_enabled,
+                                        service_active,
+                                        out.stdout.trim()
+                                    ),
+                                    potential_impact: "Incoming network traffic is not blocked by default.".to_string(),
+                                    recommended_action: "Set default incoming policy to deny with `sudo ufw default deny incoming` after confirming required VPN/SSH allow rules.".to_string(),
+                                    component: "ufw".to_string(),
+                                    requires_elevation: false,
+                                    params: json!({ "tools": detected_tools }),
+                                });
+                            } else {
+                                findings.push(Finding {
+                                    id: Uuid::new_v4().to_string(),
+                                    rule_id: "FIREWALL_UFW_ACTIVE".to_string(),
+                                    module: ModuleId::Firewall,
+                                    severity: Severity::Informational,
+                                    status: FindingStatus::Pass,
+                                    title: "UFW host firewall is active and enforcing rules".to_string(),
+                                    description: "Uncomplicated Firewall (UFW) is actively enforcing packet filtering rules in the kernel with a restrictive default incoming policy.".to_string(),
+                                    technical_evidence: format!(
+                                        "Detected tools: {}\nufw.service: enabled={}, active={}\n\n{}",
+                                        detected_tools.join(", "),
+                                        service_enabled,
+                                        service_active,
+                                        out.stdout.trim()
+                                    ),
+                                    potential_impact: "Incoming network traffic is filtered according to the active UFW policy.".to_string(),
+                                    recommended_action: "Periodically review allowed rules with `sudo ufw status numbered`.".to_string(),
+                                    component: "ufw".to_string(),
+                                    requires_elevation: false,
+                                    params: json!({ "tools": detected_tools }),
+                                });
+                            }
                         } else {
                             findings.push(ufw_disabled_finding(
                                 &detected_tools,
@@ -393,6 +417,7 @@ pub(crate) fn parse_ufw_conf(content: &str) -> UfwConf {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct UfwVerboseStatus {
     pub active: bool,
+    pub default_incoming_allow: bool,
 }
 
 pub(crate) fn parse_ufw_verbose_status(output: &str) -> UfwVerboseStatus {
@@ -401,7 +426,8 @@ pub(crate) fn parse_ufw_verbose_status(output: &str) -> UfwVerboseStatus {
         let trimmed = line.trim().to_lowercase();
         if trimmed.starts_with("status:") {
             status.active = trimmed.contains("active") && !trimmed.contains("inactive");
-            break;
+        } else if trimmed.starts_with("default:") {
+            status.default_incoming_allow = trimmed.contains("allow (incoming)");
         }
     }
     status

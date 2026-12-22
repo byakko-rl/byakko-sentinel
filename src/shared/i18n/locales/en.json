@@ -223,6 +223,32 @@
     "privacyTitle": "Privacy & Safety Guarantees",
     "privacyItem1": "No cloud services, telemetry, or external API calls.",
     "privacyItem2": "No user accounts or personal data collection.",
-    "privacyItem3": "All security checks are strictly read-only."
+    "privacyItem3": "All security checks are strictly read-only.",
+    "rootAccessTitle": "Elevated Audit (Root Access)",
+    "rootAccessDescription": "Run a one-shot privileged read-only inspection via Polkit (pkexec) to verify live firewall rules, root-owned listening processes, /etc/sudoers NOPASSWD rules, and AppArmor profile counts.",
+    "rootAccessAction": "Configure & Run Elevated Audit",
+    "rootAccessStatusAvailable": "Polkit (pkexec) available",
+    "rootAccessStatusUnavailable": "pkexec not found on this host"
+  },
+  "privileged": {
+    "modalTitle": "Elevated Read-Only Audit (Root)",
+    "modalSubtitle": "Review every check and command before granting temporary read-only root access via Polkit (pkexec).",
+    "safetyNote": "The desktop UI never runs as root. Clicking Run via pkexec opens the native Ubuntu password prompt, executes only the checked read-only probes, and terminates immediately.",
+    "selectProbesLabel": "Select privileged checks to include",
+    "commandsPreviewLabel": "Equivalent terminal commands (editable for manual copy)",
+    "resetCommands": "Reset edits",
+    "commandsSecurityNote": "You can freely edit and copy the commands above to run manually in your terminal. The pkexec button always executes only the built-in read-only probes for the selected modules above—arbitrary text is never passed to a shell.",
+    "runViaPkexec": "Run via pkexec (asks for password)",
+    "runningElevated": "Waiting for authentication & auditing...",
+    "cancelledNotice": "Administrator authentication was cancelled. No elevated checks were executed.",
+    "pkexecMissing": "pkexec was not found on this system. Copy the commands above to run them manually in your terminal.",
+    "auditButton": "Deep Audit (Root)",
+    "reasons": {
+      "firewall": "Inspect live UFW rules and default incoming policy (`ufw status verbose`).",
+      "network": "Reveal root-owned process names bound to listening TCP/UDP sockets (`ss -tulnp`).",
+      "permissions": "Inspect `/etc/sudoers` and `/etc/sudoers.d/` for `NOPASSWD` rules.",
+      "security_config": "Inspect loaded AppArmor enforce/complain profile statistics (`aa-status`).",
+      "ssh": "Read protected SSH daemon config and effective directives (`sshd -T`)."
+    }
   }
 }

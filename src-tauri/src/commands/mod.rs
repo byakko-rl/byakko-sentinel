@@ -1,4 +1,7 @@
 use crate::engine::command_runner::open_directory_in_file_manager;
+use crate::engine::privileged::{
+    build_privileged_audit_plan, run_combined_privileged_audit, PrivilegedAuditPlan,
+};
 use crate::engine::runner::AuditRunner;
 use crate::error::{AppError, AppResult};
 use crate::models::{
@@ -73,6 +76,26 @@ pub async fn run_security_audit(
     })
     .await
     .map_err(|e| AppError::Internal(format!("Audit worker task failed: {e}")))?;
+
+    db.save_audit_run(&audit)?;
+    Ok(audit)
+}
+
+#[tauri::command]
+pub fn get_privileged_audit_plan() -> AppResult<PrivilegedAuditPlan> {
+    Ok(build_privileged_audit_plan())
+}
+
+#[tauri::command]
+pub async fn run_privileged_audit(
+    modules: Vec<ModuleId>,
+    db: State<'_, Database>,
+) -> AppResult<AuditRun> {
+    let audit = tauri::async_runtime::spawn_blocking(move || {
+        run_combined_privileged_audit(&modules)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Privileged audit worker failed: {e}")))??;
 
     db.save_audit_run(&audit)?;
     Ok(audit)

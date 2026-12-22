@@ -35,6 +35,8 @@ pub fn run() {
             commands::get_storage_stats,
             commands::open_storage_directory,
             commands::run_security_audit,
+            commands::get_privileged_audit_plan,
+            commands::run_privileged_audit,
             commands::get_latest_audit,
             commands::get_audit_by_id,
             commands::list_audit_history,

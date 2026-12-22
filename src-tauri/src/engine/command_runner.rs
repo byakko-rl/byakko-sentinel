@@ -24,6 +24,7 @@ pub enum AllowedBinary {
     Sshd,
     Lsblk,
     XdgOpen,
+    Pkexec,
 }
 
 impl AllowedBinary {
@@ -42,6 +43,7 @@ impl AllowedBinary {
             AllowedBinary::Sshd => &["/usr/sbin/sshd", "/sbin/sshd"],
             AllowedBinary::Lsblk => &["/usr/bin/lsblk", "/bin/lsblk"],
             AllowedBinary::XdgOpen => &["/usr/bin/xdg-open"],
+            AllowedBinary::Pkexec => &["/usr/bin/pkexec"],
         }
     }
 
@@ -232,6 +234,97 @@ pub fn open_directory_in_file_manager(dir: &Path) -> Result<(), CommandRunError>
             .spawn()?;
         Ok(())
     }
+}
+
+/// Runs our own compiled binary in strictly read-only `--privileged-probe` mode via `/usr/bin/pkexec`.
+/// Preserves only the minimal desktop session variables required by the Polkit authentication prompt.
+#[cfg(target_os = "linux")]
+pub fn run_self_privileged_probe(
+    exe_path: &Path,
+    modules_csv: &str,
+    timeout: Duration,
+) -> Result<CommandOutput, CommandRunError> {
+    if modules_csv.is_empty()
+        || !modules_csv
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '_' || c == ',')
+    {
+        return Err(CommandRunError::InvalidArgument);
+    }
+
+    let pkexec_path = AllowedBinary::Pkexec
+        .resolve()
+        .ok_or(CommandRunError::BinaryNotFound)?;
+
+    let mut cmd = Command::new(&pkexec_path);
+    cmd.arg(exe_path)
+        .arg("--privileged-probe")
+        .arg(modules_csv)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    // Preserve only display/session variables needed by the native Polkit GUI agent
+    for var in [
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "XDG_SESSION_TYPE",
+    ] {
+        if let Ok(val) = std::env::var(var) {
+            cmd.env(var, val);
+        }
+    }
+
+    let mut child = cmd.spawn()?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_handle = thread::spawn(move || read_capped(stdout_pipe, MAX_OUTPUT_BYTES * 4));
+    let stderr_handle = thread::spawn(move || read_capped(stderr_pipe, MAX_OUTPUT_BYTES));
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let mut exit_code = None;
+
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                exit_code = status.code();
+                break;
+            }
+            None => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    let (stdout_bytes, stdout_trunc) = stdout_handle
+        .join()
+        .unwrap_or_else(|_| (Vec::new(), false));
+    let (stderr_bytes, stderr_trunc) = stderr_handle
+        .join()
+        .unwrap_or_else(|_| (Vec::new(), false));
+
+    Ok(CommandOutput {
+        exit_code,
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        timed_out,
+        truncated: stdout_trunc || stderr_trunc,
+    })
 }
 
 #[cfg(test)]

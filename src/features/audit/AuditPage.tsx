@@ -43,6 +43,7 @@ interface AuditPageProps {
   canRunAudit: boolean;
   autoExpandEvidence: boolean;
   onRunAudit: (modules?: ModuleId[]) => void;
+  onOpenElevatedAudit: () => void;
 }
 
 export function AuditPage({
@@ -51,6 +52,7 @@ export function AuditPage({
   canRunAudit,
   autoExpandEvidence,
   onRunAudit,
+  onOpenElevatedAudit,
 }: AuditPageProps) {
   const { t } = useI18n();
   const [selectedModules, setSelectedModules] = useState<ModuleId[]>(
@@ -117,6 +119,16 @@ export function AuditPage({
                 <span>{t("audit.runSelected")}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={runningAudit || !canRunAudit}
+              onClick={onOpenElevatedAudit}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/40 bg-[#17263D] px-3.5 py-2 text-xs font-medium text-[#93C5FD] hover:bg-[#1E3352] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>{t("privileged.auditButton")}</span>
+            </button>
 
             <button
               type="button"

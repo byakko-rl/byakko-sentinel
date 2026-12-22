@@ -13,6 +13,7 @@ import {
   getPreferences,
   getStorageStats,
   isTauriRuntime,
+  runPrivilegedAudit,
   runSecurityAudit,
   updatePreferences,
 } from "@/shared/api/sentinelApi";
@@ -28,6 +29,7 @@ import type {
   SupportedLocale,
 } from "@/shared/types";
 import { Card } from "@/shared/ui/Primitives";
+import { ElevatedAuditModal } from "@/shared/ui/ElevatedAuditModal";
 
 const DEFAULT_PREFERENCES: AppPreferences = {
   language: DEFAULT_LOCALE,
@@ -57,6 +59,7 @@ interface AppContentProps {
   availableUpdateVersion: string | null;
   findingsFilter: FindingsInitialFilter | null;
   onRunAudit: (modules?: ModuleId[]) => Promise<void>;
+  onOpenElevatedAudit: () => void;
   onNavigateFindings: (filter: FindingsInitialFilter) => void;
   onRefreshData: () => Promise<void>;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
@@ -77,6 +80,7 @@ function AppContent({
   availableUpdateVersion,
   findingsFilter,
   onRunAudit,
+  onOpenElevatedAudit,
   onNavigateFindings,
   onRefreshData,
   onSavePreferences,
@@ -157,6 +161,7 @@ function AppContent({
               canRunAudit={canRunAudit}
               autoExpandEvidence={preferences.autoExpandEvidence}
               onRunAudit={(mods) => void onRunAudit(mods)}
+              onOpenElevatedAudit={onOpenElevatedAudit}
             />
           )}
           {section === "findings" && (
@@ -178,8 +183,9 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.1.2"}
+              appVersion={appInfo?.version ?? "0.2.0"}
               canUseDesktopRuntime={canRunAudit}
+              onOpenElevatedAudit={onOpenElevatedAudit}
               onSavePreferences={onSavePreferences}
             />
           )}
@@ -203,6 +209,10 @@ export default function App() {
   const [availableUpdateVersion, setAvailableUpdateVersion] = useState<
     string | null
   >(null);
+  const [elevatedModalOpen, setElevatedModalOpen] = useState(false);
+  const [elevatedRunning, setElevatedRunning] = useState(false);
+  const [elevatedError, setElevatedError] = useState<string | null>(null);
+  const [elevatedCancelled, setElevatedCancelled] = useState(false);
   const [findingsFilter, setFindingsFilter] =
     useState<FindingsInitialFilter | null>(null);
 
@@ -261,6 +271,40 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenElevatedAudit = useCallback(() => {
+    setElevatedError(null);
+    setElevatedCancelled(false);
+    setElevatedModalOpen(true);
+  }, []);
+
+  const handleRunElevatedAudit = useCallback(async (modules: ModuleId[]) => {
+    if (!isTauriRuntime()) return;
+    setElevatedRunning(true);
+    setElevatedError(null);
+    setElevatedCancelled(false);
+    try {
+      const audit = await runPrivilegedAudit(modules);
+      setLatestAudit(audit);
+      const stats = await getStorageStats();
+      setStorageStats(stats);
+      setElevatedModalOpen(false);
+      setSection("dashboard");
+    } catch (err) {
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        (err as { code: unknown }).code === "CANCELLED"
+      ) {
+        setElevatedCancelled(true);
+      } else {
+        setElevatedError(formatError(err));
+      }
+    } finally {
+      setElevatedRunning(false);
+    }
+  }, []);
+
   const handleNavigateFindings = useCallback(
     (filter: FindingsInitialFilter) => {
       setFindingsFilter({ ...filter });
@@ -314,10 +358,19 @@ export default function App() {
         availableUpdateVersion={availableUpdateVersion}
         findingsFilter={findingsFilter}
         onRunAudit={handleRunAudit}
+        onOpenElevatedAudit={handleOpenElevatedAudit}
         onNavigateFindings={handleNavigateFindings}
         onRefreshData={handleRefreshData}
         onSavePreferences={handleSavePreferences}
         onQuickLocaleChange={handleQuickLocaleChange}
+      />
+      <ElevatedAuditModal
+        open={elevatedModalOpen}
+        running={elevatedRunning}
+        errorMessage={elevatedError}
+        cancelled={elevatedCancelled}
+        onClose={() => setElevatedModalOpen(false)}
+        onConfirmRun={(mods) => void handleRunElevatedAudit(mods)}
       />
     </I18nProvider>
   );

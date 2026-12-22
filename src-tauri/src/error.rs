@@ -18,6 +18,9 @@ pub enum AppError {
     #[error("Resource not found: {0}")]
     NotFound(String),
 
+    #[error("Action cancelled: {0}")]
+    Cancelled(String),
+
     #[error("Internal state error: {0}")]
     Internal(String),
 }
@@ -37,6 +40,7 @@ impl AppError {
             AppError::Io(_) => "IO_ERROR",
             AppError::Validation(_) => "VALIDATION_ERROR",
             AppError::NotFound(_) => "NOT_FOUND",
+            AppError::Cancelled(_) => "CANCELLED",
             AppError::Internal(_) => "INTERNAL_ERROR",
         }
     }

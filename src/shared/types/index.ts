@@ -169,3 +169,17 @@ export interface AuditComparison {
   resolvedFindings: Finding[];
   persistingFindings: Finding[];
 }
+
+export interface PrivilegedProbeSpec {
+  module: ModuleId;
+  defaultSelected: boolean;
+  shellPreview: string;
+  reasonKey: string;
+}
+
+export interface PrivilegedAuditPlan {
+  pkexecAvailable: boolean;
+  pkexecPath: string | null;
+  alreadyPrivileged: boolean;
+  probes: PrivilegedProbeSpec[];
+}

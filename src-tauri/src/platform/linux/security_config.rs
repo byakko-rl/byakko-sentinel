@@ -65,6 +65,32 @@ impl AuditCheck for SecurityConfigAudit {
                 .unwrap_or(false);
 
         if apparmor_active {
+            let aa_detail = if sys_info.is_privileged {
+                run_readonly_command(AllowedBinary::AaStatus, &[])
+                    .ok()
+                    .filter(|o| o.success())
+                    .map(|o| {
+                        let summary_lines: Vec<&str> = o
+                            .stdout
+                            .lines()
+                            .filter(|l| {
+                                l.contains("profiles are loaded")
+                                    || l.contains("enforce mode")
+                                    || l.contains("complain mode")
+                                    || l.contains("processes have profiles")
+                            })
+                            .collect();
+                        if summary_lines.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\naa-status summary:\n{}", summary_lines.join("\n"))
+                        }
+                    })
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
                 rule_id: "SEC_APPARMOR_ENABLED".to_string(),
@@ -74,10 +100,11 @@ impl AuditCheck for SecurityConfigAudit {
                 title: "AppArmor Mandatory Access Control is enabled".to_string(),
                 description: "AppArmor is active in the Linux kernel to confine applications using security profiles.".to_string(),
                 technical_evidence: format!(
-                    "/sys/kernel/security/lsm: {}\n/sys/module/apparmor/parameters/enabled: {}\naa-status --enabled: {:?}",
+                    "/sys/kernel/security/lsm: {}\n/sys/module/apparmor/parameters/enabled: {}\naa-status --enabled: {:?}{}",
                     lsm_list.as_deref().unwrap_or("unreadable"),
                     apparmor_param.as_deref().unwrap_or("unreadable"),
-                    aa_status_enabled
+                    aa_status_enabled,
+                    aa_detail
                 ),
                 potential_impact: "Limits damage if a confined desktop or system application is compromised.".to_string(),
                 recommended_action: "Keep AppArmor enabled; inspect loaded profiles with `sudo aa-status`.".to_string(),

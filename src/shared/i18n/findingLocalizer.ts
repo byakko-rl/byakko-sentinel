@@ -67,13 +67,24 @@ export function localizeFinding(
 
     case "FIREWALL_UFW_ACTIVE":
       return {
-        title: "Брандмауэр UFW активен",
+        title: "Брандмауэр UFW активен и фильтрует трафик",
         description:
-          "Uncomplicated Firewall (UFW) активно применяет правила фильтрации пакетов на уровне ядра.",
+          "Uncomplicated Firewall (UFW) активно применяет правила фильтрации пакетов на уровне ядра с ограничивающей политикой для входящих подключений.",
         potentialImpact:
           "Входящий сетевой трафик фильтруется согласно активной политике UFW.",
         recommendedAction:
           "Периодически просматривайте разрешённые правила командой `sudo ufw status numbered`.",
+      };
+
+    case "FIREWALL_UFW_DEFAULT_ALLOW":
+      return {
+        title: "UFW активен, но политика по умолчанию разрешает входящие подключения",
+        description:
+          "Брандмауэр UFW включён, однако его политика по умолчанию (`allow incoming`) пропускает любые входящие соединения, если они не запрещены явно.",
+        potentialImpact:
+          "Входящий сетевой трафик не блокируется по умолчанию.",
+        recommendedAction:
+          "Переведите политику по умолчанию в режим запрета (`sudo ufw default deny incoming`), предварительно убедившись, что нужные правила для VPN/SSH разрешены.",
       };
 
     case "FIREWALL_UFW_CONFIG_ENABLED":
@@ -485,6 +496,30 @@ export function localizeFinding(
           "Учётные данные и конфигурация привилегий защищены от несанкционированного локального чтения.",
         recommendedAction: "Действий не требуется.",
       };
+
+    case "PERMISSIONS_SUDOERS_NOPASSWD_FOUND": {
+      const count = numParam(p, "count");
+      return {
+        title: `Обнаружены правила беспарольного sudo (NOPASSWD): ${count}`,
+        description:
+          "В `/etc/sudoers` или `/etc/sudoers.d/` найдены правила, позволяющие выполнять команды с правами root без ввода пароля.",
+        potentialImpact:
+          "При компрометации сессии пользователя злоумышленник сможет выполнить разрешённые команды от root без повторной аутентификации.",
+        recommendedAction:
+          "Проверьте каждую запись `NOPASSWD` через `sudo visudo` и удалите те, которые больше не нужны.",
+      };
+    }
+
+    case "PERMISSIONS_SUDOERS_OK": {
+      const filesChecked = numParam(p, "filesChecked");
+      return {
+        title: "Правила беспарольного sudo (NOPASSWD) не обнаружены",
+        description: `С повышенными правами проверено файлов конфигурации sudoers: ${filesChecked}; активных правил \`NOPASSWD\` не найдено.`,
+        potentialImpact:
+          "Повышение привилегий через `sudo` требует подтверждения паролем.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
 
     case "PERMISSIONS_SUDOERS_CONTENT_UNREADABLE":
       return {

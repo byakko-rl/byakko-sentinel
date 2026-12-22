@@ -9,6 +9,7 @@ import type {
   AuditRun,
   AuditSummary,
   ModuleId,
+  PrivilegedAuditPlan,
   ReportExportRecord,
   ReportFormat,
   StorageStats,
@@ -54,6 +55,16 @@ export async function runSecurityAudit(
   return invoke<AuditRun>("run_security_audit", {
     modules: modules && modules.length > 0 ? modules : null,
   });
+}
+
+export async function getPrivilegedAuditPlan(): Promise<PrivilegedAuditPlan> {
+  return invoke<PrivilegedAuditPlan>("get_privileged_audit_plan");
+}
+
+export async function runPrivilegedAudit(
+  modules: ModuleId[],
+): Promise<AuditRun> {
+  return invoke<AuditRun>("run_privileged_audit", { modules });
 }
 
 export async function getLatestAudit(): Promise<AuditRun | null> {
