@@ -81,7 +81,9 @@
     "priorityFindings": "Priority Findings",
     "priorityFindingsSubtitle": "Highest-severity issues detected in the latest audit",
     "viewAllFindings": "Inspect all findings",
-    "noPriorityIssues": "No Fail or Warning issues detected in the latest audit."
+    "noPriorityIssues": "No Fail or Warning issues detected in the latest audit.",
+    "issuesCount": "{count} issue(s)",
+    "checksCount": "{count} check(s)"
   },
   "audit": {
     "title": "Security Audit",

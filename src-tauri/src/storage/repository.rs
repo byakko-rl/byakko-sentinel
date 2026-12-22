@@ -87,7 +87,10 @@ impl Database {
 
     pub fn get_storage_stats(&self) -> AppResult<StorageStats> {
         let db_path = self.path().to_path_buf();
-        let db_size = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let main_size = fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let wal_path = format!("{}-wal", db_path.display());
+        let wal_size = fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let db_size = main_size.saturating_add(wal_size);
 
         self.with_conn(|conn| {
             let schema_version: u32 = conn

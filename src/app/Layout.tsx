@@ -16,6 +16,7 @@ import type {
   SupportedLocale,
 } from "@/shared/types";
 import { Badge } from "@/shared/ui/Primitives";
+import { DarkSelect } from "@/shared/ui/Controls";
 
 interface LayoutProps {
   activeSection: NavigationSection;
@@ -133,27 +134,19 @@ export function Layout({
               </Badge>
             )}
 
-            <div className="flex items-center gap-1.5 rounded-lg border border-[#1F2D3D] bg-[#121A24] px-2.5 py-1">
-              <Globe className="h-3.5 w-3.5 text-[#64748B]" />
-              <select
-                aria-label={t("settings.languageLabel")}
-                value={locale}
-                onChange={(e) =>
-                  onChangeLocale(e.target.value as SupportedLocale)
-                }
-                className="bg-transparent text-xs font-medium text-[#E6EDF3] outline-none cursor-pointer"
-              >
-                {LOCALE_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.code}
-                    value={opt.code}
-                    className="bg-[#121A24] text-[#E6EDF3]"
-                  >
-                    {opt.nativeLabel}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <DarkSelect
+              ariaLabel={t("settings.languageLabel")}
+              value={locale}
+              onChange={(val) => onChangeLocale(val as SupportedLocale)}
+              compact
+              align="right"
+              className="w-36"
+              prefixIcon={<Globe className="h-3.5 w-3.5 text-[#64748B]" />}
+              options={LOCALE_OPTIONS.map((opt) => ({
+                value: opt.code,
+                label: opt.nativeLabel,
+              }))}
+            />
           </div>
         </header>
 

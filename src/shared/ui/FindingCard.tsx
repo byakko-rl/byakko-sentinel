@@ -8,8 +8,10 @@ import {
   Terminal,
 } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
+import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type { Finding } from "@/shared/types";
 import { Badge, Card } from "@/shared/ui/Primitives";
+import { InlineCodeText } from "@/shared/ui/Controls";
 import { findingStatusTone, severityTone } from "@/shared/ui/auditHelpers";
 
 interface FindingCardProps {
@@ -23,7 +25,8 @@ export function FindingCard({
   defaultExpanded = false,
   compact = false,
 }: FindingCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const localized = localizeFinding(finding, locale);
   const [evidenceOpen, setEvidenceOpen] = useState(defaultExpanded);
   const [copied, setCopied] = useState(false);
 
@@ -65,10 +68,10 @@ export function FindingCard({
           </div>
 
           <h3 className="mt-2.5 text-sm font-semibold text-[#E6EDF3] leading-snug">
-            {finding.title}
+            <InlineCodeText text={localized.title} />
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
-            {finding.description}
+            <InlineCodeText text={localized.description} />
           </p>
         </div>
 
@@ -92,7 +95,7 @@ export function FindingCard({
               {t("findings.potentialImpact")}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[#CBD5E1]">
-              {finding.potentialImpact}
+              <InlineCodeText text={localized.potentialImpact} />
             </p>
           </div>
 
@@ -101,7 +104,7 @@ export function FindingCard({
               {t("findings.recommendedAction")}
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[#CBD5E1]">
-              {finding.recommendedAction}
+              <InlineCodeText text={localized.recommendedAction} />
             </p>
           </div>
         </div>

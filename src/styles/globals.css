@@ -2,6 +2,7 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     --bg-canvas: #0b0f14;
     --bg-sidebar: #0e141b;
     --bg-surface: #121a24;

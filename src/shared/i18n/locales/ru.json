@@ -81,7 +81,9 @@
     "priorityFindings": "Приоритетные находки",
     "priorityFindingsSubtitle": "Наиболее значимые проблемы последнего аудита",
     "viewAllFindings": "Все находки",
-    "noPriorityIssues": "В последнем аудите не выявлено проблем уровня Fail или Warning."
+    "noPriorityIssues": "В последнем аудите не выявлено проблем уровня Fail или Warning.",
+    "issuesCount": "проблем: {count}",
+    "checksCount": "проверок: {count}"
   },
   "audit": {
     "title": "Аудит безопасности",

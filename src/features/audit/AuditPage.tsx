@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Activity,
   AlertCircle,
+  Check,
   ChevronDown,
   ChevronRight,
   KeyRound,
@@ -163,13 +164,20 @@ export function AuditPage({
             <Card key={id} className="p-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <input
-                    type="checkbox"
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isSelected}
                     aria-label={t(`audit.modules.${id}.name`)}
-                    checked={isSelected}
-                    onChange={() => toggleModuleSelection(id)}
-                    className="mt-2.5 h-4 w-4 rounded border-[#2B3E54] bg-[#0E141B] accent-[#3B82F6] cursor-pointer shrink-0"
-                  />
+                    onClick={() => toggleModuleSelection(id)}
+                    className={`mt-2 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
+                      isSelected
+                        ? "border-[#3B82F6] bg-[#2563EB] text-white"
+                        : "border-[#2B3E54] bg-[#0E141B] text-transparent hover:border-[#3B82F6]/60"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.5} />
+                  </button>
                   <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#223143] bg-[#0E141B] text-[#60A5FA] shrink-0">
                     <Icon className="h-4 w-4" />
                   </div>

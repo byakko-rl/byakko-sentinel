@@ -39,6 +39,7 @@ import {
   formatBytes,
 } from "@/shared/ui/Primitives";
 import { FindingCard } from "@/shared/ui/FindingCard";
+import { DarkSelect } from "@/shared/ui/Controls";
 import {
   formatDuration,
   formatTimestamp,
@@ -480,20 +481,18 @@ export function ReportsPage({
                         >
                           {t("reports.baseAuditLabel")}
                         </label>
-                        <select
+                        <DarkSelect
                           id="base-audit-select"
+                          ariaLabel={t("reports.baseAuditLabel")}
                           value={baseId}
-                          onChange={(e) => setBaseId(e.target.value)}
-                          className="w-full rounded-lg border border-[#223143] bg-[#0E141B] px-3 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-                        >
-                          {history.map((h) => (
-                            <option key={h.id} value={h.id}>
-                              {formatTimestamp(h.completedAt, locale)} —{" "}
-                              {h.score !== null ? `${h.score}/100` : "N/A"} (
-                              {h.hostname})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setBaseId}
+                          options={history.map((h) => ({
+                            value: h.id,
+                            label: `${formatTimestamp(h.completedAt, locale)} — ${
+                              h.score !== null ? `${h.score}/100` : "N/A"
+                            } (${h.hostname})`,
+                          }))}
+                        />
                       </div>
 
                       <div className="md:col-span-5">
@@ -503,20 +502,18 @@ export function ReportsPage({
                         >
                           {t("reports.targetAuditLabel")}
                         </label>
-                        <select
+                        <DarkSelect
                           id="target-audit-select"
+                          ariaLabel={t("reports.targetAuditLabel")}
                           value={targetId}
-                          onChange={(e) => setTargetId(e.target.value)}
-                          className="w-full rounded-lg border border-[#223143] bg-[#0E141B] px-3 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-                        >
-                          {history.map((h) => (
-                            <option key={h.id} value={h.id}>
-                              {formatTimestamp(h.completedAt, locale)} —{" "}
-                              {h.score !== null ? `${h.score}/100` : "N/A"} (
-                              {h.hostname})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setTargetId}
+                          options={history.map((h) => ({
+                            value: h.id,
+                            label: `${formatTimestamp(h.completedAt, locale)} — ${
+                              h.score !== null ? `${h.score}/100` : "N/A"
+                            } (${h.hostname})`,
+                          }))}
+                        />
                       </div>
 
                       <div className="md:col-span-2">

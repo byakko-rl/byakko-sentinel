@@ -2,6 +2,16 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.1.1] - 2026-12-22
+
+### UI & Localization Fixes (WebKitGTK / Ubuntu)
+- Replaced native `<select>` and `<input type="checkbox">` controls across the app (`Layout`, `Findings`, `Settings`, `Reports`, `Audit`) with custom dark-theme `DarkSelect`, `DarkSwitch`, and checkbox components, fixing unreadable white-on-white dropdowns in Linux WebKitGTK.
+- Added `color-scheme: dark` in base styles for consistent native input styling.
+- Added full dynamic Russian localization for all 38 security finding rules (`src/shared/i18n/findingLocalizer.ts`) plus module issue/check counters, while keeping raw technical evidence verbatim.
+- Added inline monospace code formatting for shell commands inside finding descriptions and recommendations.
+- Fixed Dashboard module card wrapping so long module names no longer truncate awkwardly.
+- Updated SQLite storage size calculation to include active WAL file size.
+
 ## [0.1.0] - 2026-12-22
 
 ### Phase 6 — Quality Assurance & Packaging

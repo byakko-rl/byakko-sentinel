@@ -7,6 +7,7 @@ import type {
   SupportedLocale,
 } from "@/shared/types";
 import { Card, SectionHeader, formatBytes } from "@/shared/ui/Primitives";
+import { DarkSelect, DarkSwitch } from "@/shared/ui/Controls";
 
 interface SettingsPageProps {
   preferences: AppPreferences;
@@ -84,23 +85,23 @@ export function SettingsPage({
             >
               {t("settings.languageLabel")}
             </label>
-            <select
+            <DarkSelect
               id="language-select"
+              ariaLabel={t("settings.languageLabel")}
               value={draft.language}
-              onChange={(e) =>
+              align="right"
+              className="w-full sm:w-56"
+              onChange={(val) =>
                 setDraft({
                   ...draft,
-                  language: e.target.value as SupportedLocale,
+                  language: val as SupportedLocale,
                 })
               }
-              className="w-full sm:w-56 rounded-lg border border-[#2B3E54] bg-[#0E141B] px-3 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-            >
-              {LOCALE_OPTIONS.map((opt) => (
-                <option key={opt.code} value={opt.code}>
-                  {opt.nativeLabel} ({opt.code.toUpperCase()})
-                </option>
-              ))}
-            </select>
+              options={LOCALE_OPTIONS.map((opt) => ({
+                value: opt.code,
+                label: `${opt.nativeLabel} (${opt.code.toUpperCase()})`,
+              }))}
+            />
           </div>
         </Card>
 
@@ -131,14 +132,13 @@ export function SettingsPage({
                   {t("settings.autoExpandHint")}
                 </p>
               </div>
-              <input
+              <DarkSwitch
                 id="auto-expand-evidence"
-                type="checkbox"
+                ariaLabel={t("settings.autoExpandLabel")}
                 checked={draft.autoExpandEvidence}
-                onChange={(e) =>
-                  setDraft({ ...draft, autoExpandEvidence: e.target.checked })
+                onChange={(checked) =>
+                  setDraft({ ...draft, autoExpandEvidence: checked })
                 }
-                className="mt-0.5 h-4 w-4 rounded border-[#2B3E54] bg-[#0E141B] accent-[#3B82F6] cursor-pointer"
               />
             </div>
 

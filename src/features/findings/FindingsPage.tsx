@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, Search, ShieldAlert } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
+import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type {
   AuditRun,
   FindingStatus,
@@ -9,6 +10,7 @@ import type {
   Severity,
 } from "@/shared/types";
 import { Card, EmptyState, SectionHeader } from "@/shared/ui/Primitives";
+import { DarkSelect } from "@/shared/ui/Controls";
 import { FindingCard } from "@/shared/ui/FindingCard";
 import { sortFindingsByPriority } from "@/shared/ui/auditHelpers";
 
@@ -41,7 +43,7 @@ export function FindingsPage({
   initialFilter,
   autoExpandEvidence,
 }: FindingsPageProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "issues" | FindingStatus
@@ -81,9 +83,13 @@ export function FindingsPage({
       }
 
       if (q.length > 0) {
+        const loc = localizeFinding(f, locale);
         const haystack = [
           f.title,
           f.description,
+          loc.title,
+          loc.description,
+          loc.recommendedAction,
           f.ruleId,
           f.component,
           f.technicalEvidence,
@@ -96,7 +102,7 @@ export function FindingsPage({
 
       return true;
     });
-  }, [allFindings, query, statusFilter, severityFilter, moduleFilter]);
+  }, [allFindings, query, statusFilter, severityFilter, moduleFilter, locale]);
 
   const hasActiveFilters =
     query.trim().length > 0 ||
@@ -143,69 +149,68 @@ export function FindingsPage({
 
               {/* Status Filter */}
               <div className="md:col-span-2">
-                <select
-                  aria-label={t("findings.filterStatus")}
+                <DarkSelect
+                  ariaLabel={t("findings.filterStatus")}
                   value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(
-                      e.target.value as "all" | "issues" | FindingStatus,
-                    )
+                  onChange={(val) =>
+                    setStatusFilter(val as "all" | "issues" | FindingStatus)
                   }
-                  className="w-full rounded-lg border border-[#223143] bg-[#0E141B] px-2.5 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-                >
-                  <option value="all">
-                    {t("findings.filterStatus")}: {t("common.all")}
-                  </option>
-                  <option value="issues">{t("findingStatus.issues")}</option>
-                  <option value="fail">{t("findingStatus.fail")}</option>
-                  <option value="warn">{t("findingStatus.warn")}</option>
-                  <option value="inconclusive">
-                    {t("findingStatus.inconclusive")}
-                  </option>
-                  <option value="pass">{t("findingStatus.pass")}</option>
-                </select>
+                  options={[
+                    {
+                      value: "all",
+                      label: `${t("findings.filterStatus")}: ${t("common.all")}`,
+                    },
+                    { value: "issues", label: t("findingStatus.issues") },
+                    { value: "fail", label: t("findingStatus.fail") },
+                    { value: "warn", label: t("findingStatus.warn") },
+                    {
+                      value: "inconclusive",
+                      label: t("findingStatus.inconclusive"),
+                    },
+                    { value: "pass", label: t("findingStatus.pass") },
+                  ]}
+                />
               </div>
 
               {/* Severity Filter */}
               <div className="md:col-span-2">
-                <select
-                  aria-label={t("findings.filterSeverity")}
+                <DarkSelect
+                  ariaLabel={t("findings.filterSeverity")}
                   value={severityFilter}
-                  onChange={(e) =>
-                    setSeverityFilter(e.target.value as "all" | Severity)
+                  onChange={(val) =>
+                    setSeverityFilter(val as "all" | Severity)
                   }
-                  className="w-full rounded-lg border border-[#223143] bg-[#0E141B] px-2.5 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-                >
-                  <option value="all">
-                    {t("findings.filterSeverity")}: {t("common.all")}
-                  </option>
-                  {SEVERITIES.map((sev) => (
-                    <option key={sev} value={sev}>
-                      {t(`severity.${sev}`)}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    {
+                      value: "all",
+                      label: `${t("findings.filterSeverity")}: ${t("common.all")}`,
+                    },
+                    ...SEVERITIES.map((sev) => ({
+                      value: sev,
+                      label: t(`severity.${sev}`),
+                    })),
+                  ]}
+                />
               </div>
 
               {/* Module Filter */}
               <div className="md:col-span-3">
-                <select
-                  aria-label={t("findings.filterModule")}
+                <DarkSelect
+                  ariaLabel={t("findings.filterModule")}
                   value={moduleFilter}
-                  onChange={(e) =>
-                    setModuleFilter(e.target.value as "all" | ModuleId)
-                  }
-                  className="w-full rounded-lg border border-[#223143] bg-[#0E141B] px-2.5 py-2 text-xs text-[#E6EDF3] outline-none focus:border-[#3B82F6]"
-                >
-                  <option value="all">
-                    {t("findings.filterModule")}: {t("common.all")}
-                  </option>
-                  {MODULES.map((mod) => (
-                    <option key={mod} value={mod}>
-                      {t(`audit.modules.${mod}.name`)}
-                    </option>
-                  ))}
-                </select>
+                  align="right"
+                  onChange={(val) => setModuleFilter(val as "all" | ModuleId)}
+                  options={[
+                    {
+                      value: "all",
+                      label: `${t("findings.filterModule")}: ${t("common.all")}`,
+                    },
+                    ...MODULES.map((mod) => ({
+                      value: mod,
+                      label: t(`audit.modules.${mod}.name`),
+                    })),
+                  ]}
+                />
               </div>
             </div>
 
