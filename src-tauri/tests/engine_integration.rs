@@ -1,5 +1,8 @@
 use byakko_sentinel_lib::engine::runner::AuditRunner;
+use byakko_sentinel_lib::models::ReportFormat;
 use byakko_sentinel_lib::platform::default_platform_provider;
+use byakko_sentinel_lib::reporting::diff::compare_audit_runs;
+use byakko_sentinel_lib::reporting::write_report_to_file;
 use byakko_sentinel_lib::storage::Database;
 use tempfile::TempDir;
 
@@ -46,6 +49,23 @@ fn runs_real_readonly_linux_audit_and_persists_to_sqlite() {
 
     let reloaded_findings: usize = reloaded.modules.iter().map(|m| m.findings.len()).sum();
     assert_eq!(reloaded_findings, total_findings);
+
+    // Export real audit to JSON and standalone HTML, record in SQLite, and run self-diff
+    let json_path = dir.path().join("real-audit.json");
+    let html_path = dir.path().join("real-audit.html");
+    let json_rec = write_report_to_file(&reloaded, ReportFormat::Json, &json_path).expect("json export");
+    let html_rec = write_report_to_file(&reloaded, ReportFormat::Html, &html_path).expect("html export");
+    db.record_report_export(&json_rec).expect("record json export");
+    db.record_report_export(&html_rec).expect("record html export");
+
+    let exports = db.list_report_exports(10).expect("list exports");
+    assert_eq!(exports.len(), 2);
+
+    let diff = compare_audit_runs(&audit, &reloaded);
+    assert_eq!(diff.score_delta, Some(0));
+    assert!(diff.new_findings.is_empty());
+    assert!(diff.resolved_findings.is_empty());
+    assert_eq!(diff.persisting_findings.len(), total_findings);
 
     // Print concise summary when run with --nocapture for manual verification
     println!(

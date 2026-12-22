@@ -305,9 +305,10 @@ fn detect_ssh_service_state() -> SshServiceState {
     }
 }
 
-fn load_sshd_config_with_includes(
-    paths: &[PathBuf],
-) -> Result<(HashMap<String, (String, String)>, Vec<String>, Vec<String>), std::io::Error> {
+type SshConfigMap = HashMap<String, (String, String)>;
+type LoadedSshConfig = (SshConfigMap, Vec<String>, Vec<String>);
+
+fn load_sshd_config_with_includes(paths: &[PathBuf]) -> Result<LoadedSshConfig, std::io::Error> {
     let mut map: HashMap<String, (String, String)> = HashMap::new();
     let mut loaded = Vec::new();
     let mut unreadable = Vec::new();

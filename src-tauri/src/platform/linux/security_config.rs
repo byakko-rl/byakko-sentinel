@@ -234,8 +234,10 @@ struct SysctlCheckResult {
     passed: bool,
 }
 
+type SysctlSpec = (&'static str, &'static str, &'static str, fn(&str) -> bool);
+
 fn inspect_kernel_hardening() -> Vec<SysctlCheckResult> {
-    let specs: &[(&str, &str, &str, fn(&str) -> bool)] = &[
+    let specs: &[SysctlSpec] = &[
         (
             "kernel.randomize_va_space",
             "/proc/sys/kernel/randomize_va_space",

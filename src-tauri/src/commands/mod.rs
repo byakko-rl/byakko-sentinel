@@ -1,8 +1,14 @@
 use crate::engine::runner::AuditRunner;
 use crate::error::{AppError, AppResult};
-use crate::models::{AppInfo, AppPreferences, AuditRun, AuditSummary, ModuleId, StorageStats};
+use crate::models::{
+    AppInfo, AppPreferences, AuditRun, AuditSummary, ModuleId, ReportExportRecord, ReportFormat,
+    StorageStats,
+};
 use crate::platform::{default_platform_provider, detect_basic_system_info};
+use crate::reporting::diff::{compare_audit_runs, AuditComparison};
+use crate::reporting::write_report_to_file;
 use crate::storage::{repository::SUPPORTED_LANGUAGES, Database};
+use std::path::PathBuf;
 use tauri::State;
 
 #[tauri::command]
@@ -82,4 +88,51 @@ pub fn list_audit_history(
 #[tauri::command]
 pub fn delete_audit(audit_id: String, db: State<'_, Database>) -> AppResult<bool> {
     db.delete_audit_run(&audit_id)
+}
+
+#[tauri::command]
+pub fn compare_audits(
+    base_audit_id: String,
+    target_audit_id: String,
+    db: State<'_, Database>,
+) -> AppResult<AuditComparison> {
+    if base_audit_id == target_audit_id {
+        return Err(AppError::Validation(
+            "Select two distinct audits to compare".to_string(),
+        ));
+    }
+
+    let base = db
+        .get_audit_run(&base_audit_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Base audit not found: {base_audit_id}")))?;
+    let target = db
+        .get_audit_run(&target_audit_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Target audit not found: {target_audit_id}")))?;
+
+    Ok(compare_audit_runs(&base, &target))
+}
+
+#[tauri::command]
+pub fn export_audit_report(
+    audit_id: String,
+    format: ReportFormat,
+    destination_path: String,
+    db: State<'_, Database>,
+) -> AppResult<ReportExportRecord> {
+    let audit = db
+        .get_audit_run(&audit_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Audit not found: {audit_id}")))?;
+
+    let path = PathBuf::from(destination_path.trim());
+    let record = write_report_to_file(&audit, format, &path)?;
+    db.record_report_export(&record)?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub fn list_report_exports(
+    limit: Option<u32>,
+    db: State<'_, Database>,
+) -> AppResult<Vec<ReportExportRecord>> {
+    db.list_report_exports(limit.unwrap_or(50))
 }

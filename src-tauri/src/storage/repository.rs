@@ -1,7 +1,8 @@
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AppPreferences, AuditRun, AuditSummary, Finding, FindingStatus, ModuleExecutionStatus,
-    ModuleId, ModuleResult, ScoreBreakdown, Severity, StorageStats, SystemInfo,
+    ModuleId, ModuleResult, ReportExportRecord, ReportFormat, ScoreBreakdown, Severity,
+    StorageStats, SystemInfo,
 };
 use crate::storage::{migrations::LATEST_SCHEMA_VERSION, Database};
 use rusqlite::{params, OptionalExtension};
@@ -460,6 +461,58 @@ impl Database {
         self.with_conn(|conn| {
             let deleted = conn.execute("DELETE FROM audit_runs WHERE id = ?1", params![audit_id])?;
             Ok(deleted > 0)
+        })
+    }
+
+    pub fn record_report_export(&self, record: &ReportExportRecord) -> AppResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO report_exports (id, audit_id, format, file_path, exported_at, size_bytes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    record.id,
+                    record.audit_id,
+                    record.format.as_str(),
+                    record.file_path,
+                    record.exported_at,
+                    record.size_bytes as i64,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_report_exports(&self, limit: u32) -> AppResult<Vec<ReportExportRecord>> {
+        let clamped_limit = limit.clamp(1, 200) as i64;
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, audit_id, format, file_path, exported_at, size_bytes
+                 FROM report_exports
+                 ORDER BY exported_at DESC
+                 LIMIT ?1",
+            )?;
+
+            let rows = stmt.query_map(params![clamped_limit], |row| {
+                let fmt_str: String = row.get(2)?;
+                let format = match fmt_str.as_str() {
+                    "html" => ReportFormat::Html,
+                    _ => ReportFormat::Json,
+                };
+                Ok(ReportExportRecord {
+                    id: row.get(0)?,
+                    audit_id: row.get(1)?,
+                    format,
+                    file_path: row.get(3)?,
+                    exported_at: row.get(4)?,
+                    size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
+                })
+            })?;
+
+            let mut list = Vec::new();
+            for r in rows {
+                list.push(r?);
+            }
+            Ok(list)
         })
     }
 }

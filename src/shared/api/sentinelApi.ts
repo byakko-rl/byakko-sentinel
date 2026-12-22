@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
   AppPreferences,
+  AuditComparison,
   AuditRun,
   AuditSummary,
   ModuleId,
+  ReportExportRecord,
+  ReportFormat,
   StorageStats,
 } from "@/shared/types";
 
@@ -56,4 +60,49 @@ export async function listAuditHistory(
 
 export async function deleteAudit(auditId: string): Promise<boolean> {
   return invoke<boolean>("delete_audit", { auditId });
+}
+
+export async function compareAudits(
+  baseAuditId: string,
+  targetAuditId: string,
+): Promise<AuditComparison> {
+  return invoke<AuditComparison>("compare_audits", {
+    baseAuditId,
+    targetAuditId,
+  });
+}
+
+export async function pickReportSavePath(
+  defaultFileName: string,
+  format: ReportFormat,
+): Promise<string | null> {
+  const result = await save({
+    defaultPath: defaultFileName,
+    filters: [
+      format === "json"
+        ? { name: "JSON Report", extensions: ["json"] }
+        : { name: "HTML Report", extensions: ["html", "htm"] },
+    ],
+  });
+  return typeof result === "string" && result.trim().length > 0 ? result : null;
+}
+
+export async function exportAuditReport(
+  auditId: string,
+  format: ReportFormat,
+  destinationPath: string,
+): Promise<ReportExportRecord> {
+  return invoke<ReportExportRecord>("export_audit_report", {
+    auditId,
+    format,
+    destinationPath,
+  });
+}
+
+export async function listReportExports(
+  limit?: number,
+): Promise<ReportExportRecord[]> {
+  return invoke<ReportExportRecord[]>("list_report_exports", {
+    limit: limit ?? 50,
+  });
 }

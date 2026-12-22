@@ -286,7 +286,8 @@ impl AuditCheck for PermissionsAudit {
             module: ModuleId::Permissions,
             status,
             duration_ms: timer.elapsed().as_millis() as u64,
-            summary: format!("Audited UID 0 accounts, privileged groups, and sensitive file permissions."),
+            summary: "Audited UID 0 accounts, privileged groups, and sensitive file permissions."
+                .to_string(),
             limitations,
             findings,
         }

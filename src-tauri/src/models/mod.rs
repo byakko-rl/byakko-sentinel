@@ -182,3 +182,30 @@ pub struct AppInfo {
     pub supported_languages: Vec<String>,
     pub system_info: SystemInfo,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportFormat {
+    Json,
+    Html,
+}
+
+impl ReportFormat {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ReportFormat::Json => "json",
+            ReportFormat::Html => "html",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportExportRecord {
+    pub id: String,
+    pub audit_id: String,
+    pub format: ReportFormat,
+    pub file_path: String,
+    pub exported_at: String,
+    pub size_bytes: u64,
+}

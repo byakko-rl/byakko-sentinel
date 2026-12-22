@@ -141,3 +141,30 @@ export interface FindingsInitialFilter {
   severity?: "all" | Severity;
   module?: "all" | ModuleId;
 }
+
+export type ReportFormat = "json" | "html";
+
+export interface ReportExportRecord {
+  id: string;
+  auditId: string;
+  format: ReportFormat;
+  filePath: string;
+  exportedAt: string;
+  sizeBytes: number;
+}
+
+export interface AuditComparison {
+  baseAuditId: string;
+  targetAuditId: string;
+  baseCompletedAt: string;
+  targetCompletedAt: string;
+  baseScore: number | null;
+  targetScore: number | null;
+  scoreDelta: number | null;
+  baseCoverage: number;
+  targetCoverage: number;
+  coverageDelta: number;
+  newFindings: Finding[];
+  resolvedFindings: Finding[];
+  persistingFindings: Finding[];
+}

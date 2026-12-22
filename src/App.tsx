@@ -55,6 +55,7 @@ interface AppContentProps {
   findingsFilter: FindingsInitialFilter | null;
   onRunAudit: (modules?: ModuleId[]) => Promise<void>;
   onNavigateFindings: (filter: FindingsInitialFilter) => void;
+  onRefreshData: () => Promise<void>;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
   onQuickLocaleChange: (locale: SupportedLocale) => Promise<void>;
 }
@@ -73,6 +74,7 @@ function AppContent({
   findingsFilter,
   onRunAudit,
   onNavigateFindings,
+  onRefreshData,
   onSavePreferences,
   onQuickLocaleChange,
 }: AppContentProps) {
@@ -143,7 +145,12 @@ function AppContent({
             />
           )}
           {section === "reports" && (
-            <ReportsPage storageStats={storageStats} />
+            <ReportsPage
+              storageStats={storageStats}
+              canUseDesktopRuntime={canRunAudit}
+              autoExpandEvidence={preferences.autoExpandEvidence}
+              onDataMutated={onRefreshData}
+            />
           )}
           {section === "settings" && (
             <SettingsPage
@@ -225,6 +232,16 @@ export default function App() {
     [],
   );
 
+  const handleRefreshData = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    const [stats, audit] = await Promise.all([
+      getStorageStats(),
+      getLatestAudit(),
+    ]);
+    setStorageStats(stats);
+    setLatestAudit(audit);
+  }, []);
+
   const handleSavePreferences = useCallback(async (next: AppPreferences) => {
     if (!isTauriRuntime()) {
       setPreferences(next);
@@ -260,6 +277,7 @@ export default function App() {
         findingsFilter={findingsFilter}
         onRunAudit={handleRunAudit}
         onNavigateFindings={handleNavigateFindings}
+        onRefreshData={handleRefreshData}
         onSavePreferences={handleSavePreferences}
         onQuickLocaleChange={handleQuickLocaleChange}
       />

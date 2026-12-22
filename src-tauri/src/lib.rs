@@ -3,6 +3,7 @@ pub mod engine;
 pub mod error;
 pub mod models;
 pub mod platform;
+pub mod reporting;
 pub mod storage;
 
 use crate::storage::Database;
@@ -14,18 +15,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir().map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!("Failed to resolve app data directory: {e}"),
-                )
+                std::io::Error::other(format!("Failed to resolve app data directory: {e}"))
             })?;
 
             let db_path = app_data_dir.join("sentinel.db");
             let db = Database::open(db_path).map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
-                    format!("Failed to initialize local SQLite storage: {e}"),
-                )
+                std::io::Error::other(format!("Failed to initialize local SQLite storage: {e}"))
             })?;
 
             app.manage(db);
@@ -41,6 +36,9 @@ pub fn run() {
             commands::get_audit_by_id,
             commands::list_audit_history,
             commands::delete_audit,
+            commands::compare_audits,
+            commands::export_audit_report,
+            commands::list_report_exports,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Byakko Sentinel");

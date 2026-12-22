@@ -2,6 +2,23 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.1.0] - 2026-12-22
+
+### Phase 6 — Quality Assurance & Packaging
+- Completed static security audit: verified all external process execution is isolated to `engine/command_runner.rs` allowlist, zero shell (`sh -c`) invocations, zero Rust `unsafe` blocks, zero frontend network requests, and 100% EN/RU localization key parity (172 keys each).
+- Resolved all Clippy lints; verified `cargo clippy --all-targets -- -D warnings`, `tsc --noEmit`, and 30 automated tests (29 unit + 1 live Ubuntu integration test).
+- Built and verified the distributable Ubuntu `.deb` package via Tauri 2 (`bundle.targets = ["deb"]`).
+- Added opt-in signed auto-updater via GitHub Releases to `ROADMAP.md` as the next post-MVP milestone.
+
+## [0.1.0-phase5] - 2026-12-22
+
+### Phase 5 — Reports & History
+- Implemented audit diff engine (`reporting/diff.rs`) computing score delta, coverage delta, new findings, resolved findings, and persisting findings using stable signatures.
+- Implemented versioned JSON report exporter (`reporting/json_exporter.rs`) and standalone offline, print-friendly, XSS-escaped HTML report exporter (`reporting/html_exporter.rs`) writing files with restrictive `0600` permissions on Unix.
+- Added SQLite `report_exports` logging and Tauri IPC commands (`compare_audits`, `export_audit_report`, `list_report_exports`).
+- Built full Reports & Audit History UI with historical audit inspection, side-by-side audit comparison, native save dialog JSON/HTML export, deletion confirmation, and export history log (EN + RU).
+- Added unit tests for diffing, JSON schema, HTML XSS escaping, restrictive file permissions, and end-to-end export integration.
+
 ## [0.1.0-phase4] - 2026-12-22
 
 ### Phase 4 — Dashboard & Audit UI
