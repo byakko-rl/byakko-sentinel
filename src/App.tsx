@@ -183,7 +183,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.2.0"}
+              appVersion={appInfo?.version ?? "0.3.0"}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}
               onSavePreferences={onSavePreferences}

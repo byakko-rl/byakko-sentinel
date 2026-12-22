@@ -14,7 +14,8 @@ export type ModuleId =
   | "network"
   | "startup"
   | "permissions"
-  | "security_config";
+  | "security_config"
+  | "applications";
 
 export type ModuleExecutionStatus =
   | "completed"
@@ -141,6 +142,7 @@ export interface FindingsInitialFilter {
   status?: "all" | "issues" | FindingStatus;
   severity?: "all" | Severity;
   module?: "all" | ModuleId;
+  query?: string;
 }
 
 export type ReportFormat = "json" | "html";

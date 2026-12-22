@@ -12,8 +12,8 @@ fn runs_real_readonly_linux_audit_and_persists_to_sqlite() {
     let runner = AuditRunner::new(default_platform_provider());
     let audit = runner.run_audit(None);
 
-    // Must execute all 7 MVP audit modules on Linux
-    assert_eq!(audit.modules.len(), 7);
+    // Must execute all 8 Linux audit modules
+    assert_eq!(audit.modules.len(), 8);
     assert!(audit.score.score.is_some());
     assert!(audit.score.coverage_percent > 0);
     assert!(!audit.system_info.os_name.is_empty());

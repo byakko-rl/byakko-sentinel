@@ -128,6 +128,10 @@
       "security_config": {
         "name": "System Security Configuration",
         "description": "Inspect OS release, AppArmor/LSM enforcement, kernel sysctl hardening, and disk encryption."
+      },
+      "applications": {
+        "name": "Applications & Packages",
+        "description": "Audit third-party APT repositories, Snap confinement (classic/devmode), and broad Flatpak sandbox permissions."
       }
     }
   },
@@ -150,7 +154,10 @@
     "recommendedAction": "Recommended Action",
     "technicalEvidence": "Technical Evidence",
     "showEvidence": "Show technical evidence",
-    "hideEvidence": "Hide technical evidence"
+    "hideEvidence": "Hide technical evidence",
+    "showDetails": "Show impact & recommendations",
+    "hideDetails": "Hide details",
+    "openInFindings": "Open in Findings"
   },
   "reports": {
     "title": "Reports & Audit History",

@@ -30,6 +30,7 @@ const MODULES: ModuleId[] = [
   "startup",
   "permissions",
   "security_config",
+  "applications",
 ];
 
 interface FindingsPageProps {
@@ -56,6 +57,7 @@ export function FindingsPage({
     setStatusFilter(initialFilter.status ?? "all");
     setSeverityFilter(initialFilter.severity ?? "all");
     setModuleFilter(initialFilter.module ?? "all");
+    setQuery(initialFilter.query ?? "");
   }, [initialFilter]);
 
   const allFindings = useMemo(() => {

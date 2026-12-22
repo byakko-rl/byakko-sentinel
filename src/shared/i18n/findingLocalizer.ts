@@ -638,6 +638,120 @@ export function localizeFinding(
           "Проверьте наличие шифрования вручную командой `lsblk -f`.",
       };
 
+    // === H. APPLICATIONS & PACKAGES HYGIENE ===
+    case "APPS_APT_UNSIGNED_REPO": {
+      const count = numParam(p, "count");
+      return {
+        title: `Отключена проверка GPG-подписи (trusted=yes) в ${count} репозитории(ях) APT`,
+        description:
+          "Один или несколько APT-репозиториев содержат опцию `trusted=yes`, из-за чего APT принимает пакеты без проверки криптографической подписи.",
+        potentialImpact:
+          "При компрометации зеркала или MITM-атаке в систему могут быть установлены подменённые пакеты с правами `root`.",
+        recommendedAction:
+          "Уберите `trusted=yes`, настройте проверку ключом `Signed-By` или удалите ненужный репозиторий из `/etc/apt/sources.list.d/`.",
+      };
+    }
+
+    case "APPS_APT_INSECURE_HTTP_REPO": {
+      const count = numParam(p, "count");
+      return {
+        title: `Сторонние репозитории APT используют незашифрованный HTTP (${count})`,
+        description:
+          "Внешние сторонние репозитории пакетов настроены по `http://` вместо `https://`.",
+        potentialImpact:
+          "Метаданные и запросы на загрузку пакетов передаются открыто по сети и легче поддаются перехвату или подмене.",
+        recommendedAction:
+          "Переведите адреса сторонних репозиториев на `https://`, если издатель поддерживает HTTPS.",
+      };
+    }
+
+    case "APPS_APT_OFFICIAL_ONLY":
+      return {
+        title: "Подключены только официальные репозитории Ubuntu/Debian",
+        description:
+          "В `/etc/apt/sources.list.d/` не обнаружено сторонних PPA или внешних APT-репозиториев.",
+        potentialImpact:
+          "Минимальная поверхность риска цепочки поставок при обновлении системных пакетов.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "APPS_APT_THIRD_PARTY_REPOS": {
+      const count = numParam(p, "count");
+      return {
+        title: `Подключено сторонних APT-репозиториев: ${count}`,
+        description:
+          "Сторонние APT-источники выполняют установочные скрипты пакетов с правами `root` при обновлениях. Оставляйте только тех издателей, которым доверяете.",
+        potentialImpact:
+          "Каждый внешний APT-репозиторий расширяет круг доверия цепочки поставок ПО.",
+        recommendedAction:
+          "Периодически проверяйте `/etc/apt/sources.list.d/` и удаляйте репозитории для программ, которыми уже не пользуетесь.",
+      };
+    }
+
+    case "APPS_SNAP_DEVMODE": {
+      const count = numParam(p, "count");
+      return {
+        title: `Обнаружены Snap-пакеты в режиме devmode без изоляции (${count})`,
+        description:
+          "Пакеты Snap, установленные с флагом `--devmode`, полностью обходят песочницу AppArmor.",
+        potentialImpact:
+          "Приложения в `devmode` работают без изоляции и не получают защитных обновлений песочницы.",
+        recommendedAction:
+          "Переустановите стабильные релизы без `--devmode` или удалите тестовые пакеты.",
+      };
+    }
+
+    case "APPS_SNAP_CLASSIC_CONFINEMENT": {
+      const names = strArrayParam(p, "names");
+      const count = numParam(p, "count");
+      return {
+        title: `Snap-пакеты без песочницы (classic): ${count} (${names.join(", ")})`,
+        description:
+          "Snap-приложения в режиме `classic` имеют полный доступ к файлам пользователя и системе, как обычные `.deb`-программы. Для IDE и CLI-инструментов (например, VS Code) это норма, но требует полного доверия издателю.",
+        potentialImpact:
+          "При компрометации приложение в режиме `classic` не ограничено песочницей Snap/AppArmor.",
+        recommendedAction:
+          "Убедитесь, что вы доверяете издателю каждого перечисленного пакета (`snap list`).",
+      };
+    }
+
+    case "APPS_SNAP_CONFINED_OK": {
+      const count = numParam(p, "count");
+      return {
+        title: `Все ${count} установленных Snap-пакетов работают в строгой песочнице`,
+        description:
+          "Не обнаружено Snap-пакетов в режимах `classic` или `devmode`.",
+        potentialImpact:
+          "Snap-приложения ограничены политиками изоляции AppArmor.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
+
+    case "APPS_FLATPAK_BROAD_PERMISSIONS": {
+      const count = numParam(p, "count");
+      return {
+        title: `Flatpak-приложения с широкими правами доступа к хосту/домашней папке (${count})`,
+        description:
+          "Одно или несколько Flatpak-приложений запрашивают доступ ко всей домашней директории (`home`), файловой системе хоста (`host`), системной шине D-Bus или всем устройствам (`devices=all`), что ослабляет песочницу.",
+        potentialImpact:
+          "При компрометации приложение с такими правами сможет читать или изменять файлы за пределами своей песочницы.",
+        recommendedAction:
+          "Проверьте и при возможности сузьте лишние права через Flatseal или `flatpak override --user`.",
+      };
+    }
+
+    case "APPS_FLATPAK_PERMISSIONS_OK": {
+      const count = numParam(p, "count");
+      return {
+        title: `Все ${count} проверенных Flatpak-приложений используют ограниченные права`,
+        description:
+          "Не обнаружено Flatpak-приложений с полным доступом к `host`/`home` или обходом D-Bus.",
+        potentialImpact:
+          "Приложения Flatpak изолированы в пределах своей песочницы.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
+
     default:
       return {
         title: finding.title,

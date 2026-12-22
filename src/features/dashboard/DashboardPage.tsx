@@ -9,6 +9,7 @@ import {
   KeyRound,
   Loader2,
   Network,
+  Package,
   Play,
   Power,
   Shield,
@@ -43,6 +44,7 @@ const MODULE_LIST: ModuleId[] = [
   "startup",
   "permissions",
   "security_config",
+  "applications",
 ];
 
 interface DashboardPageProps {
@@ -413,6 +415,13 @@ export function DashboardPage({
                   finding={finding}
                   defaultExpanded={autoExpandEvidence}
                   compact
+                  onInspectInFindings={(f) =>
+                    onNavigateFindings({
+                      module: f.module,
+                      status: "all",
+                      query: f.ruleId,
+                    })
+                  }
                 />
               ))}
             </div>
@@ -504,5 +513,7 @@ function ModuleIcon({ module }: { module: ModuleId }) {
       return <UserCheck className={cls} />;
     case "security_config":
       return <SlidersHorizontal className={cls} />;
+    case "applications":
+      return <Package className={cls} />;
   }
 }

@@ -25,6 +25,8 @@ pub enum AllowedBinary {
     Lsblk,
     XdgOpen,
     Pkexec,
+    Snap,
+    Flatpak,
 }
 
 impl AllowedBinary {
@@ -44,6 +46,8 @@ impl AllowedBinary {
             AllowedBinary::Lsblk => &["/usr/bin/lsblk", "/bin/lsblk"],
             AllowedBinary::XdgOpen => &["/usr/bin/xdg-open"],
             AllowedBinary::Pkexec => &["/usr/bin/pkexec"],
+            AllowedBinary::Snap => &["/usr/bin/snap"],
+            AllowedBinary::Flatpak => &["/usr/bin/flatpak"],
         }
     }
 

@@ -30,6 +30,7 @@ pub enum ModuleId {
     Startup,
     Permissions,
     SecurityConfig,
+    Applications,
 }
 
 impl ModuleId {
@@ -42,6 +43,7 @@ impl ModuleId {
             ModuleId::Startup => "startup",
             ModuleId::Permissions => "permissions",
             ModuleId::SecurityConfig => "security_config",
+            ModuleId::Applications => "applications",
         }
     }
 }

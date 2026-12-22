@@ -1,3 +1,4 @@
+pub mod applications;
 pub mod firewall;
 pub mod network;
 pub mod permissions;
@@ -26,6 +27,7 @@ impl PlatformProvider for LinuxPlatformProvider {
             Box::new(startup::StartupAudit),
             Box::new(permissions::PermissionsAudit),
             Box::new(security_config::SecurityConfigAudit),
+            Box::new(applications::ApplicationsAudit),
         ]
     }
 }

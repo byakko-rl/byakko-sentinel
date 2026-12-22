@@ -9,6 +9,7 @@ import {
   Loader2,
   Lock,
   Network,
+  Package,
   Play,
   Power,
   Shield,
@@ -35,6 +36,7 @@ const AUDIT_MODULES: Array<{
   { id: "startup", icon: Power },
   { id: "permissions", icon: UserCheck },
   { id: "security_config", icon: SlidersHorizontal },
+  { id: "applications", icon: Package },
 ];
 
 interface AuditPageProps {

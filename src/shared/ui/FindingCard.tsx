@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -18,21 +19,28 @@ interface FindingCardProps {
   finding: Finding;
   defaultExpanded?: boolean;
   compact?: boolean;
+  onInspectInFindings?: (finding: Finding) => void;
 }
 
 export function FindingCard({
   finding,
   defaultExpanded = false,
   compact = false,
+  onInspectInFindings,
 }: FindingCardProps) {
   const { t, locale } = useI18n();
   const localized = localizeFinding(finding, locale);
+  const [detailsOpen, setDetailsOpen] = useState(!compact);
   const [evidenceOpen, setEvidenceOpen] = useState(defaultExpanded);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setEvidenceOpen(defaultExpanded);
   }, [defaultExpanded]);
+
+  useEffect(() => {
+    setDetailsOpen(!compact);
+  }, [compact]);
 
   async function handleCopyEvidence() {
     try {
@@ -45,9 +53,30 @@ export function FindingCard({
   }
 
   return (
-    <Card className={compact ? "p-4" : "p-5"}>
-      {/* Header Row */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <Card
+      className={`${compact ? "p-4" : "p-5"} ${
+        compact ? "transition-colors hover:border-[#2B3E54]" : ""
+      }`}
+    >
+      {/* Header Row — clickable in compact mode to toggle impact & recommendation */}
+      <div
+        role={compact ? "button" : undefined}
+        tabIndex={compact ? 0 : undefined}
+        onClick={compact ? () => setDetailsOpen((prev) => !prev) : undefined}
+        onKeyDown={
+          compact
+            ? (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setDetailsOpen((prev) => !prev);
+                }
+              }
+            : undefined
+        }
+        className={`flex flex-wrap items-start justify-between gap-3 ${
+          compact ? "cursor-pointer select-none" : ""
+        }`}
+      >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={severityTone(finding.severity)}>
@@ -75,7 +104,7 @@ export function FindingCard({
           </p>
         </div>
 
-        <div className="flex flex-col items-end gap-1 text-[11px] font-mono text-[#64748B] shrink-0">
+        <div className="flex flex-col items-end gap-1.5 text-[11px] font-mono text-[#64748B] shrink-0">
           <span>
             {t("findings.component")}:{" "}
             <span className="text-[#94A3B8]">{finding.component}</span>
@@ -84,11 +113,26 @@ export function FindingCard({
             {t("findings.ruleId")}:{" "}
             <span className="text-[#94A3B8]">{finding.ruleId}</span>
           </span>
+          {compact && (
+            <span className="mt-1 inline-flex items-center gap-1 font-sans text-xs font-medium text-[#60A5FA]">
+              {detailsOpen ? (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  <span>{t("findings.hideDetails")}</span>
+                </>
+              ) : (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                  <span>{t("findings.showDetails")}</span>
+                </>
+              )}
+            </span>
+          )}
         </div>
       </div>
 
       {/* Impact & Recommendation */}
-      {!compact && (
+      {detailsOpen && (
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 border-t border-[#1F2D3D] pt-4">
           <div className="rounded-lg border border-[#1B2635] bg-[#0E141B] p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
@@ -110,9 +154,9 @@ export function FindingCard({
         </div>
       )}
 
-      {/* Collapsible Raw Technical Evidence */}
+      {/* Collapsible Raw Technical Evidence & Optional Jump to Findings */}
       <div className="mt-3.5 border-t border-[#1F2D3D] pt-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setEvidenceOpen((prev) => !prev)}
@@ -131,25 +175,38 @@ export function FindingCard({
             </span>
           </button>
 
-          {evidenceOpen && (
-            <button
-              type="button"
-              onClick={() => void handleCopyEvidence()}
-              className="inline-flex items-center gap-1 rounded-md border border-[#223143] bg-[#0E141B] px-2 py-1 text-[11px] text-[#94A3B8] hover:text-[#E6EDF3] transition-colors cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3 w-3 text-[#34D399]" />
-                  <span>{t("common.copied")}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  <span>{t("common.copy")}</span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {evidenceOpen && (
+              <button
+                type="button"
+                onClick={() => void handleCopyEvidence()}
+                className="inline-flex items-center gap-1 rounded-md border border-[#223143] bg-[#0E141B] px-2 py-1 text-[11px] text-[#94A3B8] hover:text-[#E6EDF3] transition-colors cursor-pointer"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#34D399]" />
+                    <span>{t("common.copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t("common.copy")}</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {onInspectInFindings && (
+              <button
+                type="button"
+                onClick={() => onInspectInFindings(finding)}
+                className="inline-flex items-center gap-1 rounded-md border border-[#223143] bg-[#0E141B] px-2.5 py-1 text-[11px] font-medium text-[#60A5FA] hover:border-[#3B82F6]/50 hover:text-[#93C5FD] transition-colors cursor-pointer"
+              >
+                <span>{t("findings.openInFindings")}</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         {evidenceOpen && (

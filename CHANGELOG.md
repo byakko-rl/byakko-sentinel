@@ -2,6 +2,16 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.3.0] - 2026-12-23
+
+### Applications & Packages Hygiene + Interactive Priority Findings
+- Added 8th read-only security audit module **Applications & Packages** (`platform/linux/applications.rs`):
+  - Audits legacy `.list` and DEB822 `.sources` APT repositories for `trusted=yes` (GPG bypass), unencrypted `http://` third-party sources, and external repo inventory.
+  - Audits Snap confinement (`snap list`) for unconfined `--devmode` and `--classic` packages.
+  - Audits Flatpak application permissions (`flatpak info --show-permissions`) for broad `host` / `home` filesystem, D-Bus, and `devices=all` grants.
+- Made **Priority Findings** on the Dashboard interactively clickable and expandable in-place to reveal **Potential Impact** and **Recommended Action**, plus added an **Open in Findings** jump action with automatic rule filtering.
+- Added full EN/RU translations for all 9 new application hygiene rules and interactive finding controls.
+
 ## [0.2.0] - 2026-12-23
 
 ### On-Demand Privileged Audit (Polkit / pkexec)
