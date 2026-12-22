@@ -121,6 +121,7 @@ export interface AppPreferences {
   language: SupportedLocale;
   autoExpandEvidence: boolean;
   historyRetentionDays: number;
+  autoCheckUpdates: boolean;
 }
 
 export interface StorageStats {

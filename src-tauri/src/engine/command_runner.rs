@@ -23,6 +23,7 @@ pub enum AllowedBinary {
     AaStatus,
     Sshd,
     Lsblk,
+    XdgOpen,
 }
 
 impl AllowedBinary {
@@ -40,6 +41,7 @@ impl AllowedBinary {
             AllowedBinary::AaStatus => &["/usr/sbin/aa-status", "/sbin/aa-status"],
             AllowedBinary::Sshd => &["/usr/sbin/sshd", "/sbin/sshd"],
             AllowedBinary::Lsblk => &["/usr/bin/lsblk", "/bin/lsblk"],
+            AllowedBinary::XdgOpen => &["/usr/bin/xdg-open"],
         }
     }
 
@@ -186,6 +188,50 @@ fn read_capped<R: Read>(stream: Option<R>, cap: usize) -> (Vec<u8>, bool) {
     }
 
     (buf, truncated)
+}
+
+/// Safely opens an existing local directory in the system's default file manager.
+/// Keeps all process spawning isolated inside `command_runner.rs` without shell execution.
+pub fn open_directory_in_file_manager(dir: &Path) -> Result<(), CommandRunError> {
+    if !dir.is_dir() {
+        return Err(CommandRunError::InvalidArgument);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let bin = AllowedBinary::XdgOpen
+            .resolve()
+            .ok_or(CommandRunError::BinaryNotFound)?;
+        Command::new(bin)
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer.exe")
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

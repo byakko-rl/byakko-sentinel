@@ -1,3 +1,4 @@
+use crate::engine::command_runner::open_directory_in_file_manager;
 use crate::engine::runner::AuditRunner;
 use crate::error::{AppError, AppResult};
 use crate::models::{
@@ -41,6 +42,16 @@ pub fn update_preferences(
 #[tauri::command]
 pub fn get_storage_stats(db: State<'_, Database>) -> AppResult<StorageStats> {
     db.get_storage_stats()
+}
+
+#[tauri::command]
+pub fn open_storage_directory(db: State<'_, Database>) -> AppResult<()> {
+    let dir = db
+        .path()
+        .parent()
+        .ok_or_else(|| AppError::Internal("Database directory not found".to_string()))?;
+    open_directory_in_file_manager(dir)
+        .map_err(|e| AppError::Internal(format!("Failed to open storage folder: {e}")))
 }
 
 #[tauri::command]

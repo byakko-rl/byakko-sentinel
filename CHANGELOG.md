@@ -2,6 +2,15 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.1.2] - 2026-12-22
+
+### UX, VPN Safety & Signed Auto-Updater
+- Added automatic read-only detection of active VPN/tunnel interfaces (`/sys/class/net/`: `tun*`, `wg*`, `tap*`, `tailscale*`, `singbox*`, etc.) in the Firewall module and added explicit EN/RU warnings explaining that enabling UFW without VPN interface allow rules will likely break VPN connectivity.
+- Replaced the history retention input in Settings with a large-target `NumberStepper` (`−` / `+` buttons) supporting free keyboard editing and mouse-wheel adjustment with page-scroll locking (`Shift` for ±10).
+- Added a **Browse** (`Обзор`) button next to the SQLite database path that opens the storage directory directly in the OS file manager via a safe backend IPC command (`open_storage_directory`).
+- Added opt-in cryptographically signed auto-updates via `tauri-plugin-updater` + `tauri-plugin-process` (`autoCheckUpdates` disabled by default in SQLite), Settings UI update checker/installer, and `.github/workflows/release.yml` for automated GitHub Releases publishing.
+- Prevented awkward line breaks between duration numbers and `ms`/`мс` on Dashboard module cards.
+
 ## [0.1.1] - 2026-12-22
 
 ### UI & Localization Fixes (WebKitGTK / Ubuntu)

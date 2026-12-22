@@ -349,17 +349,22 @@ export function DashboardPage({
                         {t(`audit.modules.${mod}.name`)}
                       </div>
                       {result && (
-                        <div className="mt-0.5 text-[11px] text-[#64748B] font-mono tabular-nums">
-                          {issueCount > 0
-                            ? t("dashboard.issuesCount").replace(
-                                "{count}",
-                                String(issueCount),
-                              )
-                            : t("dashboard.checksCount").replace(
-                                "{count}",
-                                String(result.findings.length),
-                              )}{" "}
-                          · {result.durationMs} {t("common.durationMs")}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[#64748B] font-mono tabular-nums">
+                          <span className="whitespace-nowrap">
+                            {issueCount > 0
+                              ? t("dashboard.issuesCount").replace(
+                                  "{count}",
+                                  String(issueCount),
+                                )
+                              : t("dashboard.checksCount").replace(
+                                  "{count}",
+                                  String(result.findings.length),
+                                )}
+                          </span>
+                          <span>·</span>
+                          <span className="whitespace-nowrap">
+                            {result.durationMs} {t("common.durationMs")}
+                          </span>
                         </div>
                       )}
                     </div>

@@ -151,6 +151,8 @@ pub struct AppPreferences {
     pub language: String,
     pub auto_expand_evidence: bool,
     pub history_retention_days: u32,
+    #[serde(default)]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppPreferences {
@@ -159,6 +161,7 @@ impl Default for AppPreferences {
             language: "en".to_string(),
             auto_expand_evidence: false,
             history_retention_days: 90,
+            auto_check_updates: false,
         }
     }
 }

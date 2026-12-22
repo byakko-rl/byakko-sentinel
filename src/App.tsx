@@ -7,6 +7,7 @@ import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import {
+  checkForAppUpdate,
   getAppInfo,
   getLatestAudit,
   getPreferences,
@@ -32,6 +33,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   language: DEFAULT_LOCALE,
   autoExpandEvidence: false,
   historyRetentionDays: 90,
+  autoCheckUpdates: false,
 };
 
 function formatError(err: unknown): string {
@@ -52,6 +54,7 @@ interface AppContentProps {
   runningAudit: boolean;
   runtimeWarning: boolean;
   errorMessage: string | null;
+  availableUpdateVersion: string | null;
   findingsFilter: FindingsInitialFilter | null;
   onRunAudit: (modules?: ModuleId[]) => Promise<void>;
   onNavigateFindings: (filter: FindingsInitialFilter) => void;
@@ -71,6 +74,7 @@ function AppContent({
   runningAudit,
   runtimeWarning,
   errorMessage,
+  availableUpdateVersion,
   findingsFilter,
   onRunAudit,
   onNavigateFindings,
@@ -100,6 +104,24 @@ function AppContent({
               {t("common.desktopRuntimeHint")}
             </p>
           </div>
+        </Card>
+      )}
+
+      {availableUpdateVersion && (
+        <Card className="mb-6 border-[#3B82F6]/35 bg-[#111E33] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="font-medium text-[#93C5FD]">
+            {t("settings.updateAvailable").replace(
+              "{version}",
+              availableUpdateVersion,
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSection("settings")}
+            className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+          >
+            {t("nav.settings")}
+          </button>
         </Card>
       )}
 
@@ -156,6 +178,8 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
+              appVersion={appInfo?.version ?? "0.1.2"}
+              canUseDesktopRuntime={canRunAudit}
               onSavePreferences={onSavePreferences}
             />
           )}
@@ -176,6 +200,9 @@ export default function App() {
   const [runningAudit, setRunningAudit] = useState(false);
   const [runtimeWarning, setRuntimeWarning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [availableUpdateVersion, setAvailableUpdateVersion] = useState<
+    string | null
+  >(null);
   const [findingsFilter, setFindingsFilter] =
     useState<FindingsInitialFilter | null>(null);
 
@@ -197,6 +224,16 @@ export default function App() {
       setPreferences(prefs);
       setStorageStats(stats);
       setLatestAudit(audit);
+
+      if (prefs.autoCheckUpdates) {
+        void checkForAppUpdate()
+          .then((upd) => {
+            if (upd) setAvailableUpdateVersion(upd.version);
+          })
+          .catch(() => {
+            // Silent background opt-in check: manual check in Settings shows details.
+          });
+      }
     } catch (err) {
       setErrorMessage(formatError(err));
     } finally {
@@ -274,6 +311,7 @@ export default function App() {
         runningAudit={runningAudit}
         runtimeWarning={runtimeWarning}
         errorMessage={errorMessage}
+        availableUpdateVersion={availableUpdateVersion}
         findingsFilter={findingsFilter}
         onRunAudit={handleRunAudit}
         onNavigateFindings={handleNavigateFindings}

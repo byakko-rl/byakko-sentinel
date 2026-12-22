@@ -34,8 +34,15 @@ impl AuditCheck for FirewallAudit {
 
         let mut findings = Vec::new();
         let mut limitations = Vec::new();
+        let vpn_interfaces = detect_vpn_interfaces();
 
         if detected_tools.is_empty() {
+            let vpn_note = format_vpn_recommendation_en(&vpn_interfaces);
+            let vpn_ev = if vpn_interfaces.is_empty() {
+                String::new()
+            } else {
+                format!("\nActive VPN/tunnel interface(s) detected: {}", vpn_interfaces.join(", "))
+            };
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
                 rule_id: "FIREWALL_NO_TOOL_DETECTED".to_string(),
@@ -44,12 +51,16 @@ impl AuditCheck for FirewallAudit {
                 status: FindingStatus::Fail,
                 title: "No host firewall management tool detected".to_string(),
                 description: "None of ufw, nftables, iptables, or firewalld binaries were found in standard system locations.".to_string(),
-                technical_evidence: "Checked /usr/sbin/ufw, /usr/sbin/nft, /usr/sbin/iptables, /usr/bin/firewall-cmd: none present.".to_string(),
+                technical_evidence: format!(
+                    "Checked /usr/sbin/ufw, /usr/sbin/nft, /usr/sbin/iptables, /usr/bin/firewall-cmd: none present.{vpn_ev}"
+                ),
                 potential_impact: "Without host-level packet filtering, any listening service bound to non-loopback interfaces may be reachable from the local network or internet.".to_string(),
-                recommended_action: "Install and enable UFW (e.g., `sudo apt install ufw && sudo ufw default deny incoming && sudo ufw enable`) after confirming remote access rules.".to_string(),
+                recommended_action: format!(
+                    "Install and enable UFW (e.g., `sudo apt install ufw && sudo ufw default deny incoming && sudo ufw enable`) after confirming remote access rules. {vpn_note}"
+                ),
                 component: "firewall".to_string(),
                 requires_elevation: false,
-                params: json!({}),
+                params: json!({ "vpnInterfaces": vpn_interfaces }),
             });
 
             return ModuleResult {
@@ -113,6 +124,7 @@ impl AuditCheck for FirewallAudit {
                         } else {
                             findings.push(ufw_disabled_finding(
                                 &detected_tools,
+                                &vpn_interfaces,
                                 format!(
                                     "ufw status verbose returned inactive.\nufw.service: enabled={service_enabled}, active={service_active}\n{}",
                                     out.stdout.trim()
@@ -135,6 +147,7 @@ impl AuditCheck for FirewallAudit {
                             Some(false) => {
                                 findings.push(ufw_disabled_finding(
                                     &detected_tools,
+                                    &vpn_interfaces,
                                     format!(
                                         "Detected tools: {}\n/etc/ufw/ufw.conf: ENABLED=no, LOGLEVEL={}\nsystemd ufw.service: enabled={}, active={} (oneshot unit runs at boot even when UFW is disabled)",
                                         detected_tools.join(", "),
@@ -239,7 +252,20 @@ impl AuditCheck for FirewallAudit {
     }
 }
 
-fn ufw_disabled_finding(detected_tools: &[&str], evidence: String) -> Finding {
+fn ufw_disabled_finding(
+    detected_tools: &[&str],
+    vpn_interfaces: &[String],
+    mut evidence: String,
+) -> Finding {
+    if !vpn_interfaces.is_empty() {
+        evidence.push_str(&format!(
+            "\nActive VPN/tunnel interface(s) detected: {}",
+            vpn_interfaces.join(", ")
+        ));
+    }
+
+    let vpn_warning = format_vpn_recommendation_en(vpn_interfaces);
+
     Finding {
         id: Uuid::new_v4().to_string(),
         rule_id: "FIREWALL_UFW_DISABLED".to_string(),
@@ -250,11 +276,66 @@ fn ufw_disabled_finding(detected_tools: &[&str], evidence: String) -> Finding {
         description: "UFW is installed on this Ubuntu system, but packet filtering is currently disabled (ENABLED=no).".to_string(),
         technical_evidence: evidence,
         potential_impact: "Any service listening on non-loopback interfaces is directly exposed to network peers without host-level filtering.".to_string(),
-        recommended_action: "Review needed inbound ports (such as SSH if used remotely), then enable UFW with `sudo ufw default deny incoming && sudo ufw enable`.".to_string(),
+        recommended_action: format!(
+            "Review needed inbound ports, then enable UFW with `sudo ufw default deny incoming && sudo ufw enable`. {vpn_warning}"
+        ),
         component: "ufw".to_string(),
         requires_elevation: false,
-        params: json!({ "tools": detected_tools }),
+        params: json!({
+            "tools": detected_tools,
+            "vpnInterfaces": vpn_interfaces
+        }),
     }
+}
+
+fn format_vpn_recommendation_en(vpn_interfaces: &[String]) -> String {
+    if let Some(primary) = vpn_interfaces.first() {
+        format!(
+            "IMPORTANT FOR VPN USERS: Active VPN tunnel interface `{primary}` detected ({}). Enabling UFW with default rules will likely break your VPN connection unless configured. Allow tunnel traffic first (e.g., `sudo ufw allow in on {primary} && sudo ufw allow out on {primary}`) and ensure your VPN client/protocol rules are permitted.",
+            vpn_interfaces.join(", ")
+        )
+    } else {
+        "IMPORTANT FOR VPN USERS: If you use a VPN (TUN / WireGuard / OpenVPN / sing-box), enabling UFW with default rules may break VPN connectivity until you explicitly allow your VPN interface (e.g., `sudo ufw allow in on tun0 && sudo ufw allow out on tun0`).".to_string()
+    }
+}
+
+fn detect_vpn_interfaces() -> Vec<String> {
+    let Ok(entries) = fs::read_dir("/sys/class/net") else {
+        return Vec::new();
+    };
+    let names: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    filter_vpn_interface_names(&names)
+}
+
+pub(crate) fn filter_vpn_interface_names(names: &[String]) -> Vec<String> {
+    const VPN_PREFIXES: &[&str] = &[
+        "tun",
+        "tap",
+        "wg",
+        "utun",
+        "tailscale",
+        "zt",
+        "nordlynx",
+        "proton",
+        "singbox",
+        "mullvad",
+        "ppp",
+        "vpn",
+    ];
+
+    let mut matched: Vec<String> = names
+        .iter()
+        .filter(|name| {
+            let lower = name.to_lowercase();
+            VPN_PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+        })
+        .cloned()
+        .collect();
+    matched.sort();
+    matched
 }
 
 fn inconclusive_firewall_finding(detected_tools: &[&str], evidence: &str) -> Finding {
@@ -350,5 +431,17 @@ mod tests {
     fn parses_ufw_verbose_output() {
         assert!(parse_ufw_verbose_status("Status: active\nLogging: on (low)\n").active);
         assert!(!parse_ufw_verbose_status("Status: inactive\n").active);
+    }
+
+    #[test]
+    fn detects_vpn_interface_names() {
+        let ifaces = vec![
+            "lo".to_string(),
+            "eno2".to_string(),
+            "wlo1".to_string(),
+            "tun0".to_string(),
+            "wg0".to_string(),
+        ];
+        assert_eq!(filter_vpn_interface_names(&ifaces), vec!["tun0", "wg0"]);
     }
 }

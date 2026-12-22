@@ -13,6 +13,8 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir().map_err(|e| {
                 std::io::Error::other(format!("Failed to resolve app data directory: {e}"))
@@ -31,6 +33,7 @@ pub fn run() {
             commands::get_preferences,
             commands::update_preferences,
             commands::get_storage_stats,
+            commands::open_storage_directory,
             commands::run_security_audit,
             commands::get_latest_audit,
             commands::get_audit_by_id,

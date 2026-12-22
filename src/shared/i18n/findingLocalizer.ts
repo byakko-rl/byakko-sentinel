@@ -23,6 +23,14 @@ function strArrayParam(params: Record<string, unknown>, key: string): string[] {
   return v.map((item) => String(item));
 }
 
+function formatVpnRecommendationRu(vpnInterfaces: string[]): string {
+  const primary = vpnInterfaces[0];
+  if (primary) {
+    return `ВАЖНО ДЛЯ ПОЛЬЗОВАТЕЛЕЙ VPN: обнаружен активный VPN-интерфейс \`${primary}\` (${vpnInterfaces.join(", ")}). Включение UFW со стандартными правилами с высокой вероятностью сломает VPN-соединение, пока брандмауэр не настроен. Сначала разрешите трафик VPN-туннеля (например: \`sudo ufw allow in on ${primary} && sudo ufw allow out on ${primary}\`) и убедитесь, что правила вашего VPN-клиента разрешены.`;
+  }
+  return "ВАЖНО ДЛЯ ПОЛЬЗОВАТЕЛЕЙ VPN: если вы пользуетесь VPN (TUN / WireGuard / OpenVPN / sing-box), включение UFW со стандартными правилами с высокой вероятностью сломает VPN, пока вы не разрешите трафик VPN-интерфейса (например: `sudo ufw allow in on tun0 && sudo ufw allow out on tun0`).";
+}
+
 /**
  * Localizes finding prose dynamically by `ruleId` and `params` while keeping
  * raw `technicalEvidence` untouched as verbatim system output.
@@ -44,16 +52,18 @@ export function localizeFinding(
 
   switch (finding.ruleId) {
     // === A. FIREWALL ===
-    case "FIREWALL_NO_TOOL_DETECTED":
+    case "FIREWALL_NO_TOOL_DETECTED": {
+      const vpns = strArrayParam(p, "vpnInterfaces");
+      const vpnHint = formatVpnRecommendationRu(vpns);
       return {
         title: "Средства управления брандмауэром не обнаружены",
         description:
           "В стандартных системных путях не найдено ни одного инструмента фильтрации трафика (ufw, nftables, iptables или firewalld).",
         potentialImpact:
           "Без локального межсетевого экрана любая служба, слушающая нелокальный сетевой интерфейс, может быть доступна из локальной сети или интернета.",
-        recommendedAction:
-          "Установите и включите UFW (`sudo apt install ufw && sudo ufw default deny incoming && sudo ufw enable`), предварительно проверив правила удалённого доступа.",
+        recommendedAction: `Установите и включите UFW (\`sudo apt install ufw && sudo ufw default deny incoming && sudo ufw enable\`), предварительно проверив правила удалённого доступа. ${vpnHint}`,
       };
+    }
 
     case "FIREWALL_UFW_ACTIVE":
       return {
@@ -88,16 +98,18 @@ export function localizeFinding(
           "Выполните `sudo ufw status verbose` в терминале и убедитесь, что для входящих подключений задана политика `deny`.",
       };
 
-    case "FIREWALL_UFW_DISABLED":
+    case "FIREWALL_UFW_DISABLED": {
+      const vpns = strArrayParam(p, "vpnInterfaces");
+      const vpnHint = formatVpnRecommendationRu(vpns);
       return {
         title: "Брандмауэр UFW отключён",
         description:
           "UFW установлен в системе, но фильтрация пакетов сейчас выключена (`ENABLED=no` в `/etc/ufw/ufw.conf`).",
         potentialImpact:
           "Любая служба, слушающая внешние или LAN-интерфейсы, доступна другим устройствам в сети без фильтрации на уровне хоста.",
-        recommendedAction:
-          "Убедитесь, какие входящие порты действительно нужны (например, SSH при удалённой работе), затем включите UFW: `sudo ufw default deny incoming && sudo ufw enable`.",
+        recommendedAction: `Убедитесь, какие входящие порты действительно нужны, затем включите UFW: \`sudo ufw default deny incoming && sudo ufw enable\`. ${vpnHint}`,
       };
+    }
 
     case "FIREWALL_STATUS_INCONCLUSIVE":
       return {

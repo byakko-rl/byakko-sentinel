@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
   AppInfo,
   AppPreferences,
@@ -32,6 +34,18 @@ export async function updatePreferences(
 
 export async function getStorageStats(): Promise<StorageStats> {
   return invoke<StorageStats>("get_storage_stats");
+}
+
+export async function openStorageDirectory(): Promise<void> {
+  return invoke<void>("open_storage_directory");
+}
+
+export async function checkForAppUpdate(): Promise<Update | null> {
+  return check();
+}
+
+export async function relaunchApp(): Promise<void> {
+  return relaunch();
 }
 
 export async function runSecurityAudit(

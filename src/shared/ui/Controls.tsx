@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Minus, Plus } from "lucide-react";
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -183,5 +183,132 @@ export function InlineCodeText({ text }: { text: string }) {
         return <React.Fragment key={idx}>{seg}</React.Fragment>;
       })}
     </>
+  );
+}
+
+interface NumberStepperProps {
+  id?: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+  ariaLabel?: string;
+}
+
+/**
+ * Large-target numeric stepper with free keyboard typing/erasing and
+ * mouse-wheel increment/decrement that locks page scrolling while hovered.
+ */
+export function NumberStepper({
+  id,
+  value,
+  min,
+  max,
+  onChange,
+  ariaLabel,
+}: NumberStepperProps) {
+  const [text, setText] = useState<string>(String(value));
+  const containerRef = useRef<HTMLDivElement>(null);
+  const valueRef = useRef<number>(value);
+
+  useEffect(() => {
+    valueRef.current = value;
+    setText(String(value));
+  }, [value]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    function handleWheel(event: WheelEvent) {
+      // Lock parent page scrolling while adjusting the value with the mouse wheel
+      event.preventDefault();
+      event.stopPropagation();
+
+      const step = event.shiftKey ? 10 : 1;
+      const direction = event.deltaY < 0 ? 1 : -1;
+      const next = Math.min(max, Math.max(min, valueRef.current + direction * step));
+      if (next !== valueRef.current) {
+        valueRef.current = next;
+        setText(String(next));
+        onChange(next);
+      }
+    }
+
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", handleWheel);
+    };
+  }, [min, max, onChange]);
+
+  function applyClamped(raw: number) {
+    const clamped = Math.min(max, Math.max(min, raw));
+    valueRef.current = clamped;
+    setText(String(clamped));
+    onChange(clamped);
+  }
+
+  function handleInputChange(rawStr: string) {
+    // Allow clearing and typing digits freely
+    const digitsOnly = rawStr.replace(/[^\d]/g, "");
+    setText(digitsOnly);
+    if (digitsOnly.length === 0) return;
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (!Number.isNaN(parsed)) {
+      const clamped = Math.min(max, Math.max(min, parsed));
+      valueRef.current = clamped;
+      onChange(clamped);
+    }
+  }
+
+  function handleBlur() {
+    if (text.trim().length === 0) {
+      setText(String(valueRef.current));
+      return;
+    }
+    const parsed = Number.parseInt(text, 10);
+    if (Number.isNaN(parsed)) {
+      setText(String(valueRef.current));
+    } else {
+      applyClamped(parsed);
+    }
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className="inline-flex items-center rounded-lg border border-[#2B3E54] bg-[#0E141B] overflow-hidden focus-within:border-[#3B82F6]"
+    >
+      <button
+        type="button"
+        aria-label="Decrease value"
+        disabled={value <= min}
+        onClick={() => applyClamped(value - 1)}
+        className="flex h-9 w-10 items-center justify-center border-r border-[#223143] bg-[#121A24] text-[#CBD5E1] hover:bg-[#1B2736] hover:text-white active:bg-[#223143] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+      >
+        <Minus className="h-4 w-4" />
+      </button>
+
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        aria-label={ariaLabel}
+        value={text}
+        onChange={(e) => handleInputChange(e.target.value)}
+        onBlur={handleBlur}
+        className="h-9 w-20 bg-transparent px-2 text-center font-mono text-sm font-medium text-[#E6EDF3] outline-none tabular-nums"
+      />
+
+      <button
+        type="button"
+        aria-label="Increase value"
+        disabled={value >= max}
+        onClick={() => applyClamped(value + 1)}
+        className="flex h-9 w-10 items-center justify-center border-l border-[#223143] bg-[#121A24] text-[#CBD5E1] hover:bg-[#1B2736] hover:text-white active:bg-[#223143] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+      >
+        <Plus className="h-4 w-4" />
+      </button>
+    </div>
   );
 }

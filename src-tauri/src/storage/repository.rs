@@ -42,6 +42,11 @@ impl Database {
                             }
                         }
                     }
+                    "auto_check_updates" => {
+                        if let Ok(parsed) = value.parse::<bool>() {
+                            prefs.auto_check_updates = parsed;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -66,6 +71,10 @@ impl Database {
                 (
                     "history_retention_days",
                     prefs.history_retention_days.to_string(),
+                ),
+                (
+                    "auto_check_updates",
+                    prefs.auto_check_updates.to_string(),
                 ),
             ];
 
@@ -565,6 +574,7 @@ mod tests {
             language: "ru".to_string(),
             auto_expand_evidence: true,
             history_retention_days: 180,
+            auto_check_updates: true,
         };
 
         db.update_preferences(&updated)
