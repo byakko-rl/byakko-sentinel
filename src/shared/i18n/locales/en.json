@@ -1,0 +1,185 @@
+{
+  "brand": {
+    "name": "BYAKKO SENTINEL",
+    "tagline": "Understand. Detect. Protect.",
+    "modeReadOnly": "Read-Only Local Audit"
+  },
+  "nav": {
+    "dashboard": "Dashboard",
+    "audit": "Security Audit",
+    "findings": "Findings",
+    "reports": "Reports & History",
+    "settings": "Settings"
+  },
+  "common": {
+    "loading": "Loading system state...",
+    "notAvailable": "Not available",
+    "never": "Never",
+    "saved": "Saved",
+    "saveChanges": "Save changes",
+    "saving": "Saving...",
+    "errorPrefix": "Error",
+    "localOnly": "Local-First",
+    "unprivileged": "Standard user",
+    "privileged": "Elevated privileges",
+    "supported": "Supported",
+    "unsupported": "Not yet supported",
+    "desktopRuntimeRequired": "Desktop runtime required",
+    "desktopRuntimeHint": "Launch Byakko Sentinel via the Tauri desktop app to access local system inspection and SQLite storage.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "all": "All",
+    "clearFilters": "Reset filters",
+    "durationMs": "ms"
+  },
+  "severity": {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "informational": "Informational"
+  },
+  "findingStatus": {
+    "fail": "Fail",
+    "warn": "Warning",
+    "pass": "Passed",
+    "inconclusive": "Inconclusive",
+    "issues": "Actionable issues"
+  },
+  "moduleStatus": {
+    "completed": "Completed",
+    "partial": "Partial",
+    "unavailable": "Unavailable",
+    "error": "Error",
+    "notRun": "Not run"
+  },
+  "dashboard": {
+    "title": "Security Overview",
+    "subtitle": "Evidence-based assessment of local host configuration and audit posture",
+    "runFullAudit": "Run Full Audit",
+    "runningAudit": "Auditing host...",
+    "overallScore": "Security Assessment",
+    "coverage": "Check Coverage",
+    "noAuditYet": "No audit recorded",
+    "noAuditDescription": "Run a local read-only audit to calculate a real security assessment based on verified system evidence.",
+    "scoreFormulaHint": "Deterministic score based on verified findings with per-module penalty caps. Partial or privilege-gated checks lower coverage rather than counting as secure.",
+    "lastAudit": "Last Audit",
+    "duration": "Duration",
+    "criticalHighFindings": "Critical & High",
+    "warnings": "Medium & Low",
+    "passedChecks": "Passed Checks",
+    "inconclusiveChecks": "Inconclusive",
+    "hostInformation": "Host Environment",
+    "os": "Operating System",
+    "kernel": "Kernel",
+    "architecture": "Architecture",
+    "hostname": "Hostname",
+    "userContext": "Execution Context",
+    "auditSupport": "Platform Support",
+    "quickModules": "Audit Modules",
+    "quickModulesSubtitle": "Independent read-only checks executed locally on this host",
+    "priorityFindings": "Priority Findings",
+    "priorityFindingsSubtitle": "Highest-severity issues detected in the latest audit",
+    "viewAllFindings": "Inspect all findings",
+    "noPriorityIssues": "No Fail or Warning issues detected in the latest audit."
+  },
+  "audit": {
+    "title": "Security Audit",
+    "subtitle": "Run a full read-only audit or execute individual modules against this host",
+    "runFullAudit": "Run Full Audit",
+    "runSelected": "Run Selected",
+    "runModule": "Run module",
+    "running": "Running...",
+    "selectAll": "Select all",
+    "safetyBannerTitle": "Strict Read-Only Execution",
+    "safetyBannerText": "Byakko Sentinel never modifies firewall rules, SSH configs, systemd services, or packages during an audit. Checks requiring root are transparently marked as partial or inconclusive.",
+    "limitationsLabel": "Scope limitations",
+    "showFindings": "Show findings",
+    "hideFindings": "Hide findings",
+    "findingsCount": "finding(s)",
+    "notRunYet": "This module has not been executed yet.",
+    "modules": {
+      "firewall": {
+        "name": "Firewall",
+        "description": "Detect installed firewall tools, inspect UFW configuration, and identify exposure risks."
+      },
+      "updates": {
+        "name": "System Updates",
+        "description": "Check pending package and security updates from the local APT cache without installing changes."
+      },
+      "ssh": {
+        "name": "SSH Security",
+        "description": "Inspect SSH daemon state and configuration directives including root login and password authentication."
+      },
+      "network": {
+        "name": "Network Exposure",
+        "description": "Enumerate listening TCP/UDP sockets and distinguish loopback-only services from network-exposed endpoints."
+      },
+      "startup": {
+        "name": "Startup Applications & Services",
+        "description": "Review enabled systemd services and user autostart entries using evidence-based classification."
+      },
+      "permissions": {
+        "name": "User Permissions",
+        "description": "Audit administrative group memberships, UID 0 accounts, and permissions on sensitive files."
+      },
+      "security_config": {
+        "name": "System Security Configuration",
+        "description": "Inspect OS release, AppArmor/LSM enforcement, kernel sysctl hardening, and disk encryption."
+      }
+    }
+  },
+  "findings": {
+    "title": "Security Findings",
+    "subtitle": "Filter and inspect verified findings, raw technical evidence, and remediation guidance",
+    "searchPlaceholder": "Search title, rule ID, component, or technical evidence...",
+    "filterStatus": "Status",
+    "filterSeverity": "Severity",
+    "filterModule": "Module",
+    "showingCount": "Showing {shown} of {total} findings",
+    "emptyTitle": "No security findings yet",
+    "emptyDescription": "Run a local security audit to inspect real evidence-backed findings for this system.",
+    "noMatchesTitle": "No findings match the current filters",
+    "noMatchesDescription": "Adjust or reset your search query and filters to view all recorded findings.",
+    "component": "Component",
+    "ruleId": "Rule",
+    "requiresElevation": "Elevation needed for full check",
+    "potentialImpact": "Potential Impact",
+    "recommendedAction": "Recommended Action",
+    "technicalEvidence": "Technical Evidence",
+    "showEvidence": "Show technical evidence",
+    "hideEvidence": "Hide technical evidence"
+  },
+  "reports": {
+    "title": "Reports & Audit History",
+    "subtitle": "Review past audits, compare posture changes over time, and export JSON or HTML reports",
+    "storedAudits": "Stored Audits",
+    "exportedReports": "Exported Reports",
+    "emptyTitle": "No archived audits yet",
+    "emptyDescription": "Completed security audits are stored locally in SQLite. Comparison and JSON/HTML report export arrive in Phase 5.",
+    "phase5Hint": "Audit runs are already being saved to SQLite. Interactive history comparison and JSON/HTML export will be enabled in Phase 5."
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Localization, local database information, and application behavior",
+    "localizationTitle": "Interface Language",
+    "localizationDescription": "English is the default language. Additional locales can be switched at any time.",
+    "languageLabel": "Display language",
+    "behaviorTitle": "Audit View & Retention",
+    "behaviorDescription": "Configure how technical evidence and local audit history are handled.",
+    "autoExpandLabel": "Expand technical evidence by default",
+    "autoExpandHint": "Automatically show raw system evidence inside finding cards.",
+    "retentionLabel": "Audit history retention (days)",
+    "retentionHint": "Allowed range: 1 to 3650 days. Applies only to your local SQLite database.",
+    "storageTitle": "Local SQLite Storage",
+    "storageDescription": "All audit data stays exclusively on this device with restrictive file permissions (0600).",
+    "dbPath": "Database Path",
+    "dbSize": "Database Size",
+    "schemaVersion": "Schema Version",
+    "savedAudits": "Saved Audits",
+    "privacyTitle": "Privacy & Safety Guarantees",
+    "privacyItem1": "No cloud services, telemetry, or external API calls.",
+    "privacyItem2": "No user accounts or personal data collection.",
+    "privacyItem3": "All security checks are strictly read-only."
+  }
+}

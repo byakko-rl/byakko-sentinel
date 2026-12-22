@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+src-tauri/target/
+
+# Build output
+dist/
+dist-ssr/
+
+# Local files
+*.local
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Editor & OS
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/

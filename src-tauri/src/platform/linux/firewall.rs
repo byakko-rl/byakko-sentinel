@@ -1,0 +1,354 @@
+use crate::engine::command_runner::{run_readonly_command, AllowedBinary};
+use crate::engine::traits::AuditCheck;
+use crate::models::{
+    Finding, FindingStatus, ModuleExecutionStatus, ModuleId, ModuleResult, Severity,
+};
+use crate::platform::detect_linux_is_root;
+use serde_json::json;
+use std::fs;
+use std::time::Instant;
+use uuid::Uuid;
+
+pub struct FirewallAudit;
+
+impl AuditCheck for FirewallAudit {
+    fn module_id(&self) -> ModuleId {
+        ModuleId::Firewall
+    }
+
+    fn run(&self) -> ModuleResult {
+        let timer = Instant::now();
+        let is_root = detect_linux_is_root();
+
+        let mut detected_tools: Vec<&'static str> = Vec::new();
+        for (name, bin) in [
+            ("ufw", AllowedBinary::Ufw),
+            ("nftables (nft)", AllowedBinary::Nft),
+            ("iptables", AllowedBinary::Iptables),
+            ("firewalld", AllowedBinary::FirewallCmd),
+        ] {
+            if bin.is_available() {
+                detected_tools.push(name);
+            }
+        }
+
+        let mut findings = Vec::new();
+        let mut limitations = Vec::new();
+
+        if detected_tools.is_empty() {
+            findings.push(Finding {
+                id: Uuid::new_v4().to_string(),
+                rule_id: "FIREWALL_NO_TOOL_DETECTED".to_string(),
+                module: ModuleId::Firewall,
+                severity: Severity::High,
+                status: FindingStatus::Fail,
+                title: "No host firewall management tool detected".to_string(),
+                description: "None of ufw, nftables, iptables, or firewalld binaries were found in standard system locations.".to_string(),
+                technical_evidence: "Checked /usr/sbin/ufw, /usr/sbin/nft, /usr/sbin/iptables, /usr/bin/firewall-cmd: none present.".to_string(),
+                potential_impact: "Without host-level packet filtering, any listening service bound to non-loopback interfaces may be reachable from the local network or internet.".to_string(),
+                recommended_action: "Install and enable UFW (e.g., `sudo apt install ufw && sudo ufw default deny incoming && sudo ufw enable`) after confirming remote access rules.".to_string(),
+                component: "firewall".to_string(),
+                requires_elevation: false,
+                params: json!({}),
+            });
+
+            return ModuleResult {
+                module: ModuleId::Firewall,
+                status: ModuleExecutionStatus::Completed,
+                duration_ms: timer.elapsed().as_millis() as u64,
+                summary: "No firewall management tools detected.".to_string(),
+                limitations,
+                findings,
+            };
+        }
+
+        let ufw_available = AllowedBinary::Ufw.is_available();
+        let mut status = ModuleExecutionStatus::Completed;
+
+        if ufw_available {
+            let service_enabled = run_readonly_command(
+                AllowedBinary::Systemctl,
+                &["is-enabled", "ufw"],
+            )
+            .ok()
+            .map(|o| o.stdout.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+
+            let service_active = run_readonly_command(
+                AllowedBinary::Systemctl,
+                &["is-active", "ufw"],
+            )
+            .ok()
+            .map(|o| o.stdout.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "unknown".to_string());
+
+            if is_root {
+                match run_readonly_command(AllowedBinary::Ufw, &["status", "verbose"]) {
+                    Ok(out) if out.success() => {
+                        let parsed = parse_ufw_verbose_status(&out.stdout);
+                        if parsed.active {
+                            findings.push(Finding {
+                                id: Uuid::new_v4().to_string(),
+                                rule_id: "FIREWALL_UFW_ACTIVE".to_string(),
+                                module: ModuleId::Firewall,
+                                severity: Severity::Informational,
+                                status: FindingStatus::Pass,
+                                title: "UFW host firewall is active".to_string(),
+                                description: "Uncomplicated Firewall (UFW) is actively enforcing packet filtering rules in the kernel.".to_string(),
+                                technical_evidence: format!(
+                                    "Detected tools: {}\nufw.service: enabled={}, active={}\n\n{}",
+                                    detected_tools.join(", "),
+                                    service_enabled,
+                                    service_active,
+                                    out.stdout.trim()
+                                ),
+                                potential_impact: "Incoming network traffic is filtered according to the active UFW policy.".to_string(),
+                                recommended_action: "Periodically review allowed rules with `sudo ufw status numbered`.".to_string(),
+                                component: "ufw".to_string(),
+                                requires_elevation: false,
+                                params: json!({ "tools": detected_tools }),
+                            });
+                        } else {
+                            findings.push(ufw_disabled_finding(
+                                &detected_tools,
+                                format!(
+                                    "ufw status verbose returned inactive.\nufw.service: enabled={service_enabled}, active={service_active}\n{}",
+                                    out.stdout.trim()
+                                ),
+                            ));
+                        }
+                    }
+                    _ => {
+                        status = ModuleExecutionStatus::Partial;
+                        limitations.push("Failed to read live UFW status.".to_string());
+                    }
+                }
+            } else {
+                // Unprivileged mode: read /etc/ufw/ufw.conf directly.
+                // Note: ufw.service is a oneshot unit and reports "active" even when ENABLED=no.
+                match fs::read_to_string("/etc/ufw/ufw.conf") {
+                    Ok(content) => {
+                        let conf = parse_ufw_conf(&content);
+                        match conf.enabled {
+                            Some(false) => {
+                                findings.push(ufw_disabled_finding(
+                                    &detected_tools,
+                                    format!(
+                                        "Detected tools: {}\n/etc/ufw/ufw.conf: ENABLED=no, LOGLEVEL={}\nsystemd ufw.service: enabled={}, active={} (oneshot unit runs at boot even when UFW is disabled)",
+                                        detected_tools.join(", "),
+                                        conf.loglevel.as_deref().unwrap_or("unspecified"),
+                                        service_enabled,
+                                        service_active
+                                    ),
+                                ));
+                            }
+                            Some(true) => {
+                                status = ModuleExecutionStatus::Partial;
+                                limitations.push(
+                                    "Live kernel firewall rules (/etc/ufw/user.rules, `ufw status`, `nft list ruleset`) require root privileges to verify.".to_string(),
+                                );
+                                findings.push(Finding {
+                                    id: Uuid::new_v4().to_string(),
+                                    rule_id: "FIREWALL_UFW_CONFIG_ENABLED".to_string(),
+                                    module: ModuleId::Firewall,
+                                    severity: Severity::Informational,
+                                    status: FindingStatus::Pass,
+                                    title: "UFW is enabled in configuration".to_string(),
+                                    description: "UFW configuration (/etc/ufw/ufw.conf) specifies ENABLED=yes.".to_string(),
+                                    technical_evidence: format!(
+                                        "Detected tools: {}\n/etc/ufw/ufw.conf: ENABLED=yes, LOGLEVEL={}\nsystemd ufw.service: enabled={}, active={}",
+                                        detected_tools.join(", "),
+                                        conf.loglevel.as_deref().unwrap_or("unspecified"),
+                                        service_enabled,
+                                        service_active
+                                    ),
+                                    potential_impact: "UFW is configured to filter host network traffic.".to_string(),
+                                    recommended_action: "Verify live rules and default incoming policy using `sudo ufw status verbose`.".to_string(),
+                                    component: "ufw".to_string(),
+                                    requires_elevation: false,
+                                    params: json!({
+                                        "loglevel": conf.loglevel.unwrap_or_else(|| "unspecified".to_string())
+                                    }),
+                                });
+                                findings.push(Finding {
+                                    id: Uuid::new_v4().to_string(),
+                                    rule_id: "FIREWALL_LIVE_RULES_UNAVAILABLE".to_string(),
+                                    module: ModuleId::Firewall,
+                                    severity: Severity::Informational,
+                                    status: FindingStatus::Inconclusive,
+                                    title: "Live firewall rules could not be verified without root privileges".to_string(),
+                                    description: "Running as an unprivileged user prevents inspecting live kernel packet filter rules and /etc/ufw/user.rules.".to_string(),
+                                    technical_evidence: "`ufw status` requires root; /etc/ufw/user.rules is restricted to root (0640).".to_string(),
+                                    potential_impact: "Overly permissive allow rules or a permissive default incoming policy cannot be ruled out without elevated inspection.".to_string(),
+                                    recommended_action: "Run `sudo ufw status verbose` in a terminal to confirm default incoming policy is set to deny.".to_string(),
+                                    component: "ufw".to_string(),
+                                    requires_elevation: true,
+                                    params: json!({}),
+                                });
+                            }
+                            None => {
+                                status = ModuleExecutionStatus::Partial;
+                                limitations.push("Could not parse ENABLED directive in /etc/ufw/ufw.conf.".to_string());
+                                findings.push(inconclusive_firewall_finding(
+                                    &detected_tools,
+                                    "ENABLED directive missing from /etc/ufw/ufw.conf and `ufw status` requires root.",
+                                ));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        status = ModuleExecutionStatus::Partial;
+                        limitations.push(format!("Cannot read /etc/ufw/ufw.conf: {e}"));
+                        findings.push(inconclusive_firewall_finding(
+                            &detected_tools,
+                            &format!("Failed to read /etc/ufw/ufw.conf ({e}); elevated privileges required for `ufw status`."),
+                        ));
+                    }
+                }
+            }
+        } else {
+            status = ModuleExecutionStatus::Partial;
+            limitations.push(
+                "UFW is not installed; inspecting raw nftables/iptables rulesets requires root privileges.".to_string(),
+            );
+            findings.push(inconclusive_firewall_finding(
+                &detected_tools,
+                &format!(
+                    "Detected firewall tools: {}. Live ruleset inspection requires elevated privileges.",
+                    detected_tools.join(", ")
+                ),
+            ));
+        }
+
+        let summary = format!(
+            "Detected tools: {}. {} finding(s) recorded.",
+            detected_tools.join(", "),
+            findings.len()
+        );
+
+        ModuleResult {
+            module: ModuleId::Firewall,
+            status,
+            duration_ms: timer.elapsed().as_millis() as u64,
+            summary,
+            limitations,
+            findings,
+        }
+    }
+}
+
+fn ufw_disabled_finding(detected_tools: &[&str], evidence: String) -> Finding {
+    Finding {
+        id: Uuid::new_v4().to_string(),
+        rule_id: "FIREWALL_UFW_DISABLED".to_string(),
+        module: ModuleId::Firewall,
+        severity: Severity::High,
+        status: FindingStatus::Fail,
+        title: "UFW host firewall is disabled".to_string(),
+        description: "UFW is installed on this Ubuntu system, but packet filtering is currently disabled (ENABLED=no).".to_string(),
+        technical_evidence: evidence,
+        potential_impact: "Any service listening on non-loopback interfaces is directly exposed to network peers without host-level filtering.".to_string(),
+        recommended_action: "Review needed inbound ports (such as SSH if used remotely), then enable UFW with `sudo ufw default deny incoming && sudo ufw enable`.".to_string(),
+        component: "ufw".to_string(),
+        requires_elevation: false,
+        params: json!({ "tools": detected_tools }),
+    }
+}
+
+fn inconclusive_firewall_finding(detected_tools: &[&str], evidence: &str) -> Finding {
+    Finding {
+        id: Uuid::new_v4().to_string(),
+        rule_id: "FIREWALL_STATUS_INCONCLUSIVE".to_string(),
+        module: ModuleId::Firewall,
+        severity: Severity::Informational,
+        status: FindingStatus::Inconclusive,
+        title: "Firewall enforcement status could not be determined".to_string(),
+        description: "Firewall management tools are present, but active packet filtering rules cannot be verified with current user privileges.".to_string(),
+        technical_evidence: evidence.to_string(),
+        potential_impact: "Host firewall posture is unverified; do not assume incoming connections are blocked.".to_string(),
+        recommended_action: "Check active rules manually using `sudo ufw status verbose` or `sudo nft list ruleset`.".to_string(),
+        component: "firewall".to_string(),
+        requires_elevation: true,
+        params: json!({ "tools": detected_tools }),
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UfwConf {
+    pub enabled: Option<bool>,
+    pub loglevel: Option<String>,
+}
+
+pub(crate) fn parse_ufw_conf(content: &str) -> UfwConf {
+    let mut conf = UfwConf::default();
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim().trim_matches('"').trim_matches('\'');
+            match key {
+                "ENABLED" => {
+                    conf.enabled = match val.to_lowercase().as_str() {
+                        "yes" | "true" | "1" => Some(true),
+                        "no" | "false" | "0" => Some(false),
+                        _ => None,
+                    };
+                }
+                "LOGLEVEL" => {
+                    conf.loglevel = Some(val.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    conf
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct UfwVerboseStatus {
+    pub active: bool,
+}
+
+pub(crate) fn parse_ufw_verbose_status(output: &str) -> UfwVerboseStatus {
+    let mut status = UfwVerboseStatus::default();
+    for line in output.lines() {
+        let trimmed = line.trim().to_lowercase();
+        if trimmed.starts_with("status:") {
+            status.active = trimmed.contains("active") && !trimmed.contains("inactive");
+            break;
+        }
+    }
+    status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ufw_conf_disabled() {
+        let sample = "# /etc/ufw/ufw.conf\nENABLED=no\nLOGLEVEL=low\n";
+        let parsed = parse_ufw_conf(sample);
+        assert_eq!(parsed.enabled, Some(false));
+        assert_eq!(parsed.loglevel.as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn parses_ufw_conf_enabled() {
+        let sample = "ENABLED=yes\nLOGLEVEL=medium\n";
+        let parsed = parse_ufw_conf(sample);
+        assert_eq!(parsed.enabled, Some(true));
+        assert_eq!(parsed.loglevel.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn parses_ufw_verbose_output() {
+        assert!(parse_ufw_verbose_status("Status: active\nLogging: on (low)\n").active);
+        assert!(!parse_ufw_verbose_status("Status: inactive\n").active);
+    }
+}

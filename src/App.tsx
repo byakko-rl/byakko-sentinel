@@ -1,0 +1,268 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import { Layout } from "@/app/Layout";
+import { AuditPage } from "@/features/audit/AuditPage";
+import { DashboardPage } from "@/features/dashboard/DashboardPage";
+import { FindingsPage } from "@/features/findings/FindingsPage";
+import { ReportsPage } from "@/features/reports/ReportsPage";
+import { SettingsPage } from "@/features/settings/SettingsPage";
+import {
+  getAppInfo,
+  getLatestAudit,
+  getPreferences,
+  getStorageStats,
+  isTauriRuntime,
+  runSecurityAudit,
+  updatePreferences,
+} from "@/shared/api/sentinelApi";
+import { DEFAULT_LOCALE, I18nProvider, useI18n } from "@/shared/i18n";
+import type {
+  AppInfo,
+  AppPreferences,
+  AuditRun,
+  FindingsInitialFilter,
+  ModuleId,
+  NavigationSection,
+  StorageStats,
+  SupportedLocale,
+} from "@/shared/types";
+import { Card } from "@/shared/ui/Primitives";
+
+const DEFAULT_PREFERENCES: AppPreferences = {
+  language: DEFAULT_LOCALE,
+  autoExpandEvidence: false,
+  historyRetentionDays: 90,
+};
+
+function formatError(err: unknown): string {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
+interface AppContentProps {
+  section: NavigationSection;
+  setSection: (section: NavigationSection) => void;
+  appInfo: AppInfo | null;
+  storageStats: StorageStats | null;
+  latestAudit: AuditRun | null;
+  preferences: AppPreferences;
+  loading: boolean;
+  runningAudit: boolean;
+  runtimeWarning: boolean;
+  errorMessage: string | null;
+  findingsFilter: FindingsInitialFilter | null;
+  onRunAudit: (modules?: ModuleId[]) => Promise<void>;
+  onNavigateFindings: (filter: FindingsInitialFilter) => void;
+  onSavePreferences: (next: AppPreferences) => Promise<void>;
+  onQuickLocaleChange: (locale: SupportedLocale) => Promise<void>;
+}
+
+function AppContent({
+  section,
+  setSection,
+  appInfo,
+  storageStats,
+  latestAudit,
+  preferences,
+  loading,
+  runningAudit,
+  runtimeWarning,
+  errorMessage,
+  findingsFilter,
+  onRunAudit,
+  onNavigateFindings,
+  onSavePreferences,
+  onQuickLocaleChange,
+}: AppContentProps) {
+  const { t } = useI18n();
+  const canRunAudit = !runtimeWarning;
+
+  return (
+    <Layout
+      activeSection={section}
+      onSelectSection={setSection}
+      locale={preferences.language}
+      onChangeLocale={(loc) => void onQuickLocaleChange(loc)}
+      appInfo={appInfo}
+    >
+      {runtimeWarning && (
+        <Card className="mb-6 border-[#F59E0B]/30 bg-[#1C1912] p-4 flex items-start gap-3">
+          <AlertTriangle className="h-4 w-4 text-[#FBBF24] mt-0.5 shrink-0" />
+          <div className="text-xs">
+            <div className="font-semibold text-[#FDE68A]">
+              {t("common.desktopRuntimeRequired")}
+            </div>
+            <p className="mt-1 text-[#94A3B8]">
+              {t("common.desktopRuntimeHint")}
+            </p>
+          </div>
+        </Card>
+      )}
+
+      {errorMessage && (
+        <Card className="mb-6 border-[#EF4444]/30 bg-[#1D1214] p-4 text-xs text-[#F87171]">
+          {t("common.errorPrefix")}: {errorMessage}
+        </Card>
+      )}
+
+      {loading ? (
+        <div className="py-16 text-center text-sm text-[#94A3B8]">
+          {t("common.loading")}
+        </div>
+      ) : (
+        <>
+          {section === "dashboard" && (
+            <DashboardPage
+              appInfo={appInfo}
+              storageStats={storageStats}
+              latestAudit={latestAudit}
+              runningAudit={runningAudit}
+              canRunAudit={canRunAudit}
+              autoExpandEvidence={preferences.autoExpandEvidence}
+              onRunFullAudit={() => void onRunAudit(undefined)}
+              onNavigate={setSection}
+              onNavigateFindings={onNavigateFindings}
+            />
+          )}
+          {section === "audit" && (
+            <AuditPage
+              latestAudit={latestAudit}
+              runningAudit={runningAudit}
+              canRunAudit={canRunAudit}
+              autoExpandEvidence={preferences.autoExpandEvidence}
+              onRunAudit={(mods) => void onRunAudit(mods)}
+            />
+          )}
+          {section === "findings" && (
+            <FindingsPage
+              latestAudit={latestAudit}
+              initialFilter={findingsFilter}
+              autoExpandEvidence={preferences.autoExpandEvidence}
+            />
+          )}
+          {section === "reports" && (
+            <ReportsPage storageStats={storageStats} />
+          )}
+          {section === "settings" && (
+            <SettingsPage
+              preferences={preferences}
+              storageStats={storageStats}
+              onSavePreferences={onSavePreferences}
+            />
+          )}
+        </>
+      )}
+    </Layout>
+  );
+}
+
+export default function App() {
+  const [section, setSection] = useState<NavigationSection>("dashboard");
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [latestAudit, setLatestAudit] = useState<AuditRun | null>(null);
+  const [preferences, setPreferences] =
+    useState<AppPreferences>(DEFAULT_PREFERENCES);
+  const [loading, setLoading] = useState(true);
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [runtimeWarning, setRuntimeWarning] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [findingsFilter, setFindingsFilter] =
+    useState<FindingsInitialFilter | null>(null);
+
+  const loadBootstrap = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setRuntimeWarning(true);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const [info, prefs, stats, audit] = await Promise.all([
+        getAppInfo(),
+        getPreferences(),
+        getStorageStats(),
+        getLatestAudit(),
+      ]);
+      setAppInfo(info);
+      setPreferences(prefs);
+      setStorageStats(stats);
+      setLatestAudit(audit);
+    } catch (err) {
+      setErrorMessage(formatError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  const handleRunAudit = useCallback(async (modules?: ModuleId[]) => {
+    if (!isTauriRuntime()) return;
+    setRunningAudit(true);
+    setErrorMessage(null);
+    try {
+      const audit = await runSecurityAudit(modules);
+      setLatestAudit(audit);
+      const stats = await getStorageStats();
+      setStorageStats(stats);
+    } catch (err) {
+      setErrorMessage(formatError(err));
+    } finally {
+      setRunningAudit(false);
+    }
+  }, []);
+
+  const handleNavigateFindings = useCallback(
+    (filter: FindingsInitialFilter) => {
+      setFindingsFilter({ ...filter });
+      setSection("findings");
+    },
+    [],
+  );
+
+  const handleSavePreferences = useCallback(async (next: AppPreferences) => {
+    if (!isTauriRuntime()) {
+      setPreferences(next);
+      return;
+    }
+    const saved = await updatePreferences(next);
+    setPreferences(saved);
+    const stats = await getStorageStats();
+    setStorageStats(stats);
+  }, []);
+
+  const handleQuickLocaleChange = useCallback(
+    async (locale: SupportedLocale) => {
+      const next: AppPreferences = { ...preferences, language: locale };
+      await handleSavePreferences(next);
+    },
+    [preferences, handleSavePreferences],
+  );
+
+  return (
+    <I18nProvider locale={preferences.language}>
+      <AppContent
+        section={section}
+        setSection={setSection}
+        appInfo={appInfo}
+        storageStats={storageStats}
+        latestAudit={latestAudit}
+        preferences={preferences}
+        loading={loading}
+        runningAudit={runningAudit}
+        runtimeWarning={runtimeWarning}
+        errorMessage={errorMessage}
+        findingsFilter={findingsFilter}
+        onRunAudit={handleRunAudit}
+        onNavigateFindings={handleNavigateFindings}
+        onSavePreferences={handleSavePreferences}
+        onQuickLocaleChange={handleQuickLocaleChange}
+      />
+    </I18nProvider>
+  );
+}

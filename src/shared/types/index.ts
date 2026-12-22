@@ -1,0 +1,143 @@
+export type Severity =
+  | "critical"
+  | "high"
+  | "medium"
+  | "low"
+  | "informational";
+
+export type FindingStatus = "fail" | "warn" | "pass" | "inconclusive";
+
+export type ModuleId =
+  | "firewall"
+  | "updates"
+  | "ssh"
+  | "network"
+  | "startup"
+  | "permissions"
+  | "security_config";
+
+export type ModuleExecutionStatus =
+  | "completed"
+  | "partial"
+  | "unavailable"
+  | "error";
+
+export type SupportedLocale = "en" | "ru";
+
+export type NavigationSection =
+  | "dashboard"
+  | "audit"
+  | "findings"
+  | "reports"
+  | "settings";
+
+export interface Finding {
+  id: string;
+  ruleId: string;
+  module: ModuleId;
+  severity: Severity;
+  status: FindingStatus;
+  title: string;
+  description: string;
+  technicalEvidence: string;
+  potentialImpact: string;
+  recommendedAction: string;
+  component: string;
+  requiresElevation: boolean;
+  params: Record<string, unknown>;
+}
+
+export interface ModuleResult {
+  module: ModuleId;
+  status: ModuleExecutionStatus;
+  durationMs: number;
+  summary: string;
+  limitations: string[];
+  findings: Finding[];
+}
+
+export interface ScoreBreakdown {
+  score: number | null;
+  maxScore: number;
+  coveragePercent: number;
+  criticalCount: number;
+  highCount: number;
+  mediumCount: number;
+  lowCount: number;
+  infoCount: number;
+  passedCount: number;
+  inconclusiveCount: number;
+}
+
+export interface SystemInfo {
+  osFamily: string;
+  osName: string;
+  osVersion: string;
+  kernelVersion: string;
+  architecture: string;
+  hostname: string;
+  currentUser: string;
+  isPrivileged: boolean;
+  supportedForAudit: boolean;
+}
+
+export interface AuditRun {
+  id: string;
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  appVersion: string;
+  systemInfo: SystemInfo;
+  score: ScoreBreakdown;
+  modules: ModuleResult[];
+}
+
+export interface AuditSummary {
+  id: string;
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  osName: string;
+  hostname: string;
+  score: number | null;
+  coveragePercent: number;
+  criticalCount: number;
+  highCount: number;
+  mediumCount: number;
+  lowCount: number;
+  passedCount: number;
+  inconclusiveCount: number;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  defaultLanguage: SupportedLocale;
+  supportedLanguages: SupportedLocale[];
+  systemInfo: SystemInfo;
+}
+
+export interface AppPreferences {
+  language: SupportedLocale;
+  autoExpandEvidence: boolean;
+  historyRetentionDays: number;
+}
+
+export interface StorageStats {
+  databasePath: string;
+  databaseSizeBytes: number;
+  schemaVersion: number;
+  auditRunsCount: number;
+  exportedReportsCount: number;
+}
+
+export interface BackendError {
+  code: string;
+  message: string;
+}
+
+export interface FindingsInitialFilter {
+  status?: "all" | "issues" | FindingStatus;
+  severity?: "all" | Severity;
+  module?: "all" | ModuleId;
+}
