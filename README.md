@@ -47,4 +47,3 @@ npm run tauri build
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modular architecture, IPC boundaries, and storage schema.
 - [SECURITY.md](./SECURITY.md) — Threat model, command execution safety rules, and privilege boundaries.
 - [CHANGELOG.md](./CHANGELOG.md) — Version history by development phase.
-- [ROADMAP.md](./ROADMAP.md) — Phased MVP plan and sequential multi-platform expansion.
