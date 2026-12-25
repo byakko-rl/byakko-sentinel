@@ -6,9 +6,9 @@ use byakko_sentinel_lib::reporting::write_report_to_file;
 use byakko_sentinel_lib::storage::Database;
 use tempfile::TempDir;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 #[test]
-fn runs_real_readonly_linux_audit_and_persists_to_sqlite() {
+fn runs_real_readonly_platform_audit_and_persists_to_sqlite() {
     let runner = AuditRunner::new(default_platform_provider());
     let audit = runner.run_audit(None);
 
