@@ -1,38 +1,32 @@
+import { useEffect, useMemo, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  Cpu,
-  HardDrive,
-  HelpCircle,
+  Check,
+  Copy,
   KeyRound,
   Loader2,
-  Network,
-  Package,
   Play,
-  Power,
+  RotateCcw,
   Shield,
-  SlidersHorizontal,
-  UserCheck,
 } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
+import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type {
   AppInfo,
   AuditRun,
-  FindingsInitialFilter,
+  Finding,
   ModuleId,
-  NavigationSection,
+  Severity,
   StorageStats,
 } from "@/shared/types";
-import { Badge, Card, SectionHeader } from "@/shared/ui/Primitives";
-import { FindingCard } from "@/shared/ui/FindingCard";
+import { Badge } from "@/shared/ui/Primitives";
+import { DarkSelect, InlineCodeText } from "@/shared/ui/Controls";
 import {
+  findingStatusTone,
   formatDuration,
   formatTimestamp,
-  moduleStatusTone,
   scoreBarColorClass,
   scoreColorClass,
+  severityTone,
   sortFindingsByPriority,
 } from "@/shared/ui/auditHelpers";
 
@@ -53,10 +47,26 @@ interface DashboardPageProps {
   latestAudit: AuditRun | null;
   runningAudit: boolean;
   canRunAudit: boolean;
-  autoExpandEvidence: boolean;
   onRunFullAudit: () => void;
-  onNavigate: (section: NavigationSection) => void;
-  onNavigateFindings: (filter: FindingsInitialFilter) => void;
+  onOpenElevatedAudit: () => void;
+}
+
+function statusDotClass(finding: Finding): string {
+  if (finding.status === "pass") return "bg-[var(--byakko-success)]";
+  if (finding.status === "inconclusive") return "bg-[var(--byakko-text-muted)]";
+  if (finding.severity === "critical" || finding.severity === "high") {
+    return "bg-[var(--byakko-error)]";
+  }
+  if (finding.severity === "medium") return "bg-[var(--byakko-warning)]";
+  return "bg-[var(--byakko-info)]";
+}
+
+function moduleDotClass(status: string | undefined): string {
+  if (!status) return "bg-[var(--byakko-border)]";
+  if (status === "completed") return "bg-[var(--byakko-success)]";
+  if (status === "partial") return "bg-[var(--byakko-warning)]";
+  if (status === "error") return "bg-[var(--byakko-error)]";
+  return "bg-[var(--byakko-text-muted)]";
 }
 
 export function DashboardPage({
@@ -65,455 +75,564 @@ export function DashboardPage({
   latestAudit,
   runningAudit,
   canRunAudit,
-  autoExpandEvidence,
   onRunFullAudit,
-  onNavigate,
-  onNavigateFindings,
+  onOpenElevatedAudit,
 }: DashboardPageProps) {
   const { t, locale } = useI18n();
   const sys = latestAudit?.systemInfo ?? appInfo?.systemInfo;
   const score = latestAudit?.score ?? null;
 
-  const allFindings = latestAudit
-    ? latestAudit.modules.flatMap((m) => m.findings)
-    : [];
-  const priorityIssues = sortFindingsByPriority(
-    allFindings.filter((f) => f.status === "fail" || f.status === "warn"),
-  ).slice(0, 4);
+  const [scope, setScope] = useState<"priority" | "all">("priority");
+  const [search, setSearch] = useState("");
+  const [sevFilter, setSevFilter] = useState<"all" | Severity>("all");
+  const [moduleFilter, setModuleFilter] = useState<"all" | ModuleId>("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const moduleMap = new Map(
-    (latestAudit?.modules ?? []).map((m) => [m.module, m]),
+  const allFindings = useMemo(() => {
+    if (!latestAudit) return [];
+    return sortFindingsByPriority(latestAudit.modules.flatMap((m) => m.findings));
+  }, [latestAudit]);
+
+  const moduleMap = useMemo(
+    () => new Map((latestAudit?.modules ?? []).map((m) => [m.module, m])),
+    [latestAudit],
   );
 
-  const critHigh = score ? score.criticalCount + score.highCount : null;
-  const medLow = score ? score.mediumCount + score.lowCount : null;
+  const filteredFindings = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allFindings.filter((f) => {
+      if (
+        scope === "priority" &&
+        moduleFilter === "all" &&
+        sevFilter === "all" &&
+        !q &&
+        f.status === "pass"
+      ) {
+        return false;
+      }
+      if (sevFilter !== "all" && f.severity !== sevFilter) return false;
+      if (moduleFilter !== "all" && f.module !== moduleFilter) return false;
+      if (q) {
+        const loc = localizeFinding(f, locale);
+        const hay = [
+          f.ruleId,
+          f.component,
+          f.module,
+          loc.title,
+          loc.description,
+          f.technicalEvidence,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allFindings, scope, sevFilter, moduleFilter, search, locale]);
+
+  useEffect(() => {
+    if (filteredFindings.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !filteredFindings.some((f) => f.id === selectedId)) {
+      setSelectedId(filteredFindings[0]?.id ?? null);
+    }
+  }, [filteredFindings, selectedId]);
+
+  const selectedFinding = useMemo(
+    () => filteredFindings.find((f) => f.id === selectedId) ?? null,
+    [filteredFindings, selectedId],
+  );
+
+  const selectedLocalized = useMemo(
+    () => (selectedFinding ? localizeFinding(selectedFinding, locale) : null),
+    [selectedFinding, locale],
+  );
+
+  const critHigh = score ? score.criticalCount + score.highCount : 0;
+  const warnCount = score ? score.mediumCount + score.lowCount : 0;
+  const inconclusiveCount = score ? score.inconclusiveCount : 0;
+
+  function handleResetFilters() {
+    setScope("priority");
+    setSearch("");
+    setSevFilter("all");
+    setModuleFilter("all");
+  }
+
+  async function handleCopyEvidence(finding: Finding) {
+    try {
+      await navigator.clipboard.writeText(finding.technicalEvidence);
+      setCopiedId(finding.id);
+      window.setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      // ignore
+    }
+  }
 
   return (
-    <div className="space-y-6">
-      <SectionHeader
-        title={t("dashboard.title")}
-        subtitle={t("dashboard.subtitle")}
-        action={
+    <div className="flex flex-1 flex-col min-h-0">
+      {/* Horizontal Telemetry Ribbon (4 hairline cells — replaces puffy KPI cards) */}
+      <section
+        aria-label={t("dashboard.overallScore")}
+        className="grid shrink-0 grid-cols-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] lg:grid-cols-4"
+      >
+        <div className="flex flex-col gap-1 border-b border-r border-[var(--byakko-border)] px-5 py-3 lg:border-b-0">
+          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+            <span>{t("dashboard.overallScore")}</span>
+            {latestAudit && (
+              <span className="font-mono text-[var(--byakko-text-secondary)]">
+                {formatDuration(latestAudit.durationMs)}
+              </span>
+            )}
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span
+              className={`text-xl font-semibold tracking-tight tabular-nums ${scoreColorClass(
+                score?.score ?? null,
+              )}`}
+            >
+              {score?.score !== null && score?.score !== undefined
+                ? score.score
+                : "—"}
+            </span>
+            <span className="text-xs text-[var(--byakko-text-muted)]">
+              / {score?.maxScore ?? 100}
+            </span>
+          </div>
+          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
+            <div
+              className={`h-full transition-all duration-300 ${scoreBarColorClass(
+                score?.score ?? null,
+              )}`}
+              style={{ width: `${score?.score ?? 0}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 border-b border-[var(--byakko-border)] px-5 py-3 lg:border-b-0 lg:border-r">
+          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+            <span>{t("dashboard.coverage")}</span>
+            <span className="font-mono">
+              {score ? `${score.passedCount} ${t("findings.goodLabel")}` : "—"}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-xl font-semibold tracking-tight tabular-nums text-[var(--byakko-text-primary)]">
+              {score ? `${score.coveragePercent}%` : "—"}
+            </span>
+            <span className="text-xs text-[var(--byakko-text-secondary)]">
+              {latestAudit
+                ? `${latestAudit.modules.length}/8`
+                : t("dashboard.noAuditYet")}
+            </span>
+          </div>
+          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
+            <div
+              className="h-full bg-[var(--byakko-accent)] transition-all duration-300"
+              style={{ width: `${score?.coveragePercent ?? 0}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 border-r border-[var(--byakko-border)] px-5 py-3">
+          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+            <span>{t("dashboard.priorityFindings")}</span>
+            <span className="font-mono">{t("common.localOnly")}</span>
+          </div>
+          <div className="flex items-baseline gap-2.5 text-xs text-[var(--byakko-text-secondary)]">
+            <span className="text-xl font-semibold tabular-nums text-[var(--byakko-error)]">
+              {score ? critHigh : "—"}
+            </span>
+            <span className="truncate">
+              {t("severity.critical")} ·{" "}
+              <strong className="tabular-nums text-[var(--byakko-warning)]">
+                {score ? warnCount : "—"}
+              </strong>{" "}
+              {t("dashboard.warnings")} ·{" "}
+              <strong className="tabular-nums text-[var(--byakko-text-primary)]">
+                {score ? inconclusiveCount : "—"}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1 px-5 py-3">
+          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+            <span>{t("dashboard.hostInformation")}</span>
+            <span className="font-mono">
+              {latestAudit
+                ? formatTimestamp(latestAudit.completedAt, locale)
+                : t("common.never")}
+            </span>
+          </div>
+          <div className="truncate font-mono text-xs font-medium text-[var(--byakko-text-primary)]">
+            {sys?.hostname ?? t("common.notAvailable")}
+          </div>
+          <div className="truncate font-mono text-[11px] text-[var(--byakko-text-muted)]">
+            {sys ? `${sys.osName} · ${sys.architecture}` : t("common.notAvailable")}
+            {storageStats ? ` · ${storageStats.auditRunsCount} DB` : ""}
+          </div>
+        </div>
+      </section>
+
+      {/* Master-Detail Split Workspace */}
+      {!latestAudit ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-md border border-[var(--byakko-border)] bg-[var(--byakko-bg)] text-[var(--byakko-accent)]">
+            <Shield className="h-5 w-5" />
+          </div>
+          <h2 className="text-sm font-semibold text-[var(--byakko-text-primary)]">
+            {t("dashboard.noAuditYet")}
+          </h2>
+          <p className="max-w-md text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
+            {t("dashboard.noAuditDescription")}
+          </p>
           <button
             type="button"
             disabled={runningAudit || !canRunAudit}
             onClick={onRunFullAudit}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
           >
             {runningAudit ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )}
-            <span>
-              {runningAudit
-                ? t("dashboard.runningAudit")
-                : t("dashboard.runFullAudit")}
-            </span>
+            <span>{t("dashboard.runFullAudit")}</span>
           </button>
-        }
-      />
-
-      {/* Top Assessment & KPI Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <Card className="p-6 lg:col-span-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium uppercase tracking-wider text-[#94A3B8]">
-                {t("dashboard.overallScore")}
-              </span>
-              {score ? (
-                <Badge tone="info">
-                  {t("dashboard.coverage")}: {score.coveragePercent}%
-                </Badge>
-              ) : (
-                <Badge tone="neutral">{t("dashboard.noAuditYet")}</Badge>
-              )}
-            </div>
-
-            <div className="mt-4 flex items-baseline gap-2">
-              <span
-                className={`text-4xl font-semibold tracking-tight tabular-nums ${scoreColorClass(
-                  score?.score ?? null,
-                )}`}
-              >
-                {score?.score !== null && score?.score !== undefined
-                  ? score.score
-                  : "—"}
-              </span>
-              <span className="text-sm text-[#64748B]">
-                / {score?.maxScore ?? 100}
-              </span>
-            </div>
-
-            {/* Progress bar */}
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#1C2634]">
-              <div
-                className={`h-full transition-all duration-300 ${scoreBarColorClass(
-                  score?.score ?? null,
-                )}`}
-                style={{
-                  width: `${score?.score ?? 0}%`,
-                }}
-              />
-            </div>
-
-            <p className="mt-3 text-xs leading-relaxed text-[#94A3B8]">
-              {score
-                ? t("dashboard.scoreFormulaHint")
-                : t("dashboard.noAuditDescription")}
-            </p>
-          </div>
-
-          <div className="mt-5 space-y-1.5 border-t border-[#1F2D3D] pt-3 text-xs text-[#64748B]">
-            <div className="flex items-center justify-between gap-2">
-              <span>{t("dashboard.lastAudit")}</span>
-              <span className="font-mono text-[#CBD5E1]">
-                {latestAudit
-                  ? formatTimestamp(latestAudit.completedAt, locale)
-                  : t("common.never")}
-              </span>
-            </div>
-            {latestAudit && (
-              <div className="flex items-center justify-between gap-2">
-                <span>{t("dashboard.duration")}</span>
-                <span className="font-mono text-[#94A3B8] tabular-nums">
-                  {formatDuration(latestAudit.durationMs)}
-                </span>
-              </div>
-            )}
-          </div>
-        </Card>
-
-        <div className="grid grid-cols-2 gap-4 lg:col-span-7">
-          <KpiButtonCard
-            icon={<AlertTriangle className="h-4 w-4 text-[#F87171]" />}
-            label={t("dashboard.criticalHighFindings")}
-            value={critHigh !== null ? String(critHigh) : "—"}
-            valueClass={
-              critHigh && critHigh > 0 ? "text-[#F87171]" : "text-[#E6EDF3]"
-            }
-            disabled={!latestAudit}
-            onClick={() => onNavigateFindings({ status: "fail" })}
-          />
-          <KpiButtonCard
-            icon={<AlertTriangle className="h-4 w-4 text-[#FBBF24]" />}
-            label={t("dashboard.warnings")}
-            value={medLow !== null ? String(medLow) : "—"}
-            valueClass={
-              medLow && medLow > 0 ? "text-[#FBBF24]" : "text-[#E6EDF3]"
-            }
-            disabled={!latestAudit}
-            onClick={() => onNavigateFindings({ status: "warn" })}
-          />
-          <KpiButtonCard
-            icon={<CheckCircle2 className="h-4 w-4 text-[#34D399]" />}
-            label={t("dashboard.passedChecks")}
-            value={score ? String(score.passedCount) : "—"}
-            valueClass={score ? "text-[#34D399]" : "text-[#64748B]"}
-            disabled={!latestAudit}
-            onClick={() => onNavigateFindings({ status: "pass" })}
-          />
-          <KpiButtonCard
-            icon={<HelpCircle className="h-4 w-4 text-[#A5B4FC]" />}
-            label={t("dashboard.inconclusiveChecks")}
-            value={score ? String(score.inconclusiveCount) : "—"}
-            valueClass={
-              score && score.inconclusiveCount > 0
-                ? "text-[#A5B4FC]"
-                : "text-[#E6EDF3]"
-            }
-            disabled={!latestAudit}
-            onClick={() => onNavigateFindings({ status: "inconclusive" })}
-          />
         </div>
-      </div>
-
-      {/* Host Information + Module Health */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <Card className="p-6 lg:col-span-5">
-          <div className="flex items-center gap-2 pb-4 border-b border-[#1F2D3D]">
-            <Cpu className="h-4 w-4 text-[#60A5FA]" />
-            <h2 className="text-sm font-semibold text-[#E6EDF3]">
-              {t("dashboard.hostInformation")}
-            </h2>
-          </div>
-
-          <dl className="mt-4 space-y-3 text-xs">
-            <InfoRow
-              label={t("dashboard.os")}
-              value={sys?.osName ?? t("common.notAvailable")}
-            />
-            <InfoRow
-              label={t("dashboard.kernel")}
-              value={sys?.kernelVersion ?? t("common.notAvailable")}
-              mono
-            />
-            <InfoRow
-              label={t("dashboard.architecture")}
-              value={sys?.architecture ?? t("common.notAvailable")}
-              mono
-            />
-            <InfoRow
-              label={t("dashboard.hostname")}
-              value={sys?.hostname ?? t("common.notAvailable")}
-              mono
-            />
-            <InfoRow
-              label={t("dashboard.userContext")}
-              value={
-                sys
-                  ? `${sys.currentUser} (${
-                      sys.isPrivileged
-                        ? t("common.privileged")
-                        : t("common.unprivileged")
-                    })`
-                  : t("common.notAvailable")
-              }
-            />
-            <div className="flex items-center justify-between gap-4 pt-1">
-              <dt className="text-[#64748B]">{t("dashboard.auditSupport")}</dt>
-              <dd>
-                {sys ? (
-                  <Badge tone={sys.supportedForAudit ? "success" : "warning"}>
-                    {sys.supportedForAudit
-                      ? t("common.supported")
-                      : t("common.unsupported")}
-                  </Badge>
-                ) : (
-                  <span className="text-[#64748B]">
-                    {t("common.notAvailable")}
-                  </span>
-                )}
-              </dd>
+      ) : (
+        <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[1fr_370px]">
+          {/* Left Pane: Inline Findings Filters + List + 2x4 Module Matrix */}
+          <div className="overflow-y-auto border-r border-[var(--byakko-border)] bg-[var(--byakko-surface)]">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-5 py-2.5">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-secondary)]">
+                {t("overview.findingsSection")}
+              </span>
+              <span className="font-mono text-[11px] text-[var(--byakko-text-muted)] tabular-nums">
+                {filteredFindings.length} / {allFindings.length}
+              </span>
             </div>
-            {storageStats && (
-              <div className="flex items-center justify-between gap-4 border-t border-[#1F2D3D] pt-3">
-                <dt className="flex items-center gap-1.5 text-[#64748B]">
-                  <HardDrive className="h-3.5 w-3.5" />
-                  <span>{t("reports.storedAudits")}</span>
-                </dt>
-                <dd className="font-mono text-[#E6EDF3] tabular-nums">
-                  {storageStats.auditRunsCount}
-                </dd>
+
+            {/* Inline Filter Strip */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-5 py-2">
+              <div className="inline-flex overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)]">
+                <button
+                  type="button"
+                  onClick={() => setScope("priority")}
+                  className={`px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors ${
+                    scope === "priority"
+                      ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                      : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                  }`}
+                >
+                  {t("overview.scopePriority")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("all")}
+                  className={`border-l border-[var(--byakko-border)] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors ${
+                    scope === "all"
+                      ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                      : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                  }`}
+                >
+                  {t("overview.scopeAll")} ({allFindings.length})
+                </button>
+              </div>
+
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("findings.searchShort")}
+                className="min-w-[140px] flex-1 max-w-[220px] rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] outline-none focus:border-[var(--byakko-accent)]"
+              />
+
+              <DarkSelect
+                compact
+                ariaLabel={t("findings.filterSeverity")}
+                value={sevFilter}
+                onChange={(v) => setSevFilter(v as "all" | Severity)}
+                className="w-36"
+                options={[
+                  { value: "all", label: t("findings.allSeverities") },
+                  { value: "critical", label: t("severity.critical") },
+                  { value: "high", label: t("severity.high") },
+                  { value: "medium", label: t("severity.medium") },
+                  { value: "low", label: t("severity.low") },
+                  { value: "informational", label: t("severity.informational") },
+                ]}
+              />
+
+              <DarkSelect
+                compact
+                ariaLabel={t("findings.filterModule")}
+                value={moduleFilter}
+                onChange={(v) => setModuleFilter(v as "all" | ModuleId)}
+                className="w-40"
+                options={[
+                  { value: "all", label: t("findings.allModules") },
+                  ...MODULE_LIST.map((m) => ({
+                    value: m,
+                    label: t(`audit.modules.${m}.name`),
+                  })),
+                ]}
+              />
+
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title={t("findings.resetFilters")}
+                className="inline-flex items-center gap-1 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11.5px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t("findings.resetFilters")}</span>
+              </button>
+            </div>
+
+            {/* Findings List */}
+            {filteredFindings.length === 0 ? (
+              <div className="px-5 py-8 text-xs text-[var(--byakko-text-muted)]">
+                {t("findings.noMatchingFindings")}
+              </div>
+            ) : (
+              <div>
+                {filteredFindings.map((finding) => {
+                  const loc = localizeFinding(finding, locale);
+                  const isSelected = finding.id === selectedId;
+                  return (
+                    <div
+                      key={finding.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedId(finding.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedId(finding.id);
+                        }
+                      }}
+                      className={`grid grid-cols-[84px_1fr] xl:grid-cols-[84px_1fr_auto] items-center gap-3 border-b border-[var(--byakko-border)] px-5 py-2.5 cursor-pointer transition-colors ${
+                        isSelected
+                          ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
+                          : "hover:bg-[var(--byakko-surface-hover)]"
+                      }`}
+                    >
+                      <div className="flex items-center">
+                        <Badge
+                          tone={
+                            finding.status === "pass"
+                              ? "success"
+                              : finding.status === "inconclusive"
+                                ? "neutral"
+                                : severityTone(finding.severity)
+                          }
+                        >
+                          <span
+                            className={`h-[6px] w-[6px] rounded-full ${statusDotClass(finding)}`}
+                          />
+                          <span>
+                            {finding.status === "pass"
+                              ? t("findingStatus.pass")
+                              : finding.status === "inconclusive"
+                                ? t("findingStatus.inconclusive")
+                                : t(`severity.${finding.severity}`)}
+                          </span>
+                        </Badge>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-medium text-[var(--byakko-text-primary)]">
+                          {loc.title}
+                        </div>
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                          {finding.ruleId} · {finding.component}
+                        </div>
+                      </div>
+
+                      <span className="hidden xl:inline text-right text-[11.5px] text-[var(--byakko-text-secondary)] whitespace-nowrap">
+                        {t(`audit.modules.${finding.module}.name`)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
-          </dl>
-        </Card>
 
-        <Card className="p-6 lg:col-span-7">
-          <div className="flex items-center justify-between pb-4 border-b border-[#1F2D3D]">
-            <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("dashboard.quickModules")}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#64748B]">
-                {t("dashboard.quickModulesSubtitle")}
-              </p>
+            {/* 2x4 Hairline Audit Modules Matrix */}
+            <div className="flex items-center justify-between border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-5 py-2.5">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-secondary)]">
+                {t("dashboard.moduleHealth")} ({MODULE_LIST.length})
+              </span>
+              <span className="font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                {t("overview.clickModuleToFilter")}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate("audit")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3E54] bg-[#17212E] px-3 py-1.5 text-xs font-medium text-[#E6EDF3] hover:bg-[#1E2B3B] transition-colors cursor-pointer"
-            >
-              <span>{t("nav.audit")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {MODULE_LIST.map((mod) => {
-              const result = moduleMap.get(mod);
-              const issueCount = result
-                ? result.findings.filter(
-                    (f) => f.status === "fail" || f.status === "warn",
-                  ).length
-                : 0;
-
-              return (
-                <button
-                  key={mod}
-                  type="button"
-                  onClick={() =>
-                    result
-                      ? onNavigateFindings({ module: mod, status: "all" })
-                      : onNavigate("audit")
-                  }
-                  className="flex items-center justify-between gap-3 rounded-lg border border-[#1F2D3D] bg-[#0E141B] px-3.5 py-2.5 text-left hover:border-[#2B3E54] hover:bg-[#121B26] transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ModuleIcon module={mod} />
-                    <div className="min-w-0">
-                      <div
-                        className="text-xs font-medium text-[#E6EDF3] leading-snug"
-                        title={t(`audit.modules.${mod}.name`)}
-                      >
-                        {t(`audit.modules.${mod}.name`)}
-                      </div>
-                      {result && (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-[#64748B] font-mono tabular-nums">
-                          <span className="whitespace-nowrap">
-                            {issueCount > 0
-                              ? t("dashboard.issuesCount").replace(
-                                  "{count}",
-                                  String(issueCount),
-                                )
-                              : t("dashboard.checksCount").replace(
-                                  "{count}",
-                                  String(result.findings.length),
-                                )}
-                          </span>
-                          <span>·</span>
-                          <span className="whitespace-nowrap">
-                            {result.durationMs} {t("common.durationMs")}
-                          </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2">
+              {MODULE_LIST.map((modId, idx) => {
+                const mod = moduleMap.get(modId);
+                const isActiveFilter = moduleFilter === modId;
+                const issueCount = mod
+                  ? mod.findings.filter(
+                      (f) => f.status === "fail" || f.status === "warn",
+                    ).length
+                  : 0;
+                return (
+                  <div
+                    key={modId}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setModuleFilter((prev) => (prev === modId ? "all" : modId))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setModuleFilter((prev) =>
+                          prev === modId ? "all" : modId,
+                        );
+                      }
+                    }}
+                    className={`flex items-center justify-between gap-2.5 border-b border-[var(--byakko-border)] px-5 py-2.5 cursor-pointer transition-colors ${
+                      idx % 2 === 0 ? "sm:border-r" : ""
+                    } ${
+                      isActiveFilter
+                        ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
+                        : "hover:bg-[var(--byakko-surface-hover)]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`h-[7px] w-[7px] shrink-0 rounded-full ${moduleDotClass(mod?.status)}`}
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                          {t(`audit.modules.${modId}.name`)}
                         </div>
-                      )}
+                        <div className="truncate font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                          {mod
+                            ? issueCount > 0
+                              ? `${issueCount} ${t("audit.findingsCount")}`
+                              : t(`moduleStatus.${mod.status}`)
+                            : t("moduleStatus.notRun")}
+                        </div>
+                      </div>
                     </div>
+                    <span className="font-mono text-[11px] text-[var(--byakko-text-muted)] whitespace-nowrap">
+                      {mod ? `${mod.durationMs} ms` : "—"}
+                    </span>
                   </div>
-                  {result ? (
-                    <Badge tone={moduleStatusTone(result.status)}>
-                      {t(`moduleStatus.${result.status}`)}
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Pane: Permanent Contextual Finding Inspector */}
+          <aside className="overflow-y-auto bg-[var(--byakko-bg)] p-5">
+            {!selectedFinding || !selectedLocalized ? (
+              <div className="py-10 text-center text-xs text-[var(--byakko-text-muted)]">
+                {t("overview.selectFindingHint")}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-2 border-b border-[var(--byakko-border)] pb-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                      {selectedFinding.ruleId}
+                    </span>
+                    <Badge tone={severityTone(selectedFinding.severity)}>
+                      {t(`severity.${selectedFinding.severity}`)}
                     </Badge>
-                  ) : (
-                    <Badge tone="neutral">{t("moduleStatus.notRun")}</Badge>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-      </div>
+                    <Badge tone={findingStatusTone(selectedFinding.status)}>
+                      {t(`findingStatus.${selectedFinding.status}`)}
+                    </Badge>
+                  </div>
+                  <h2 className="text-[14px] font-semibold leading-snug text-[var(--byakko-text-primary)]">
+                    <InlineCodeText text={selectedLocalized.title} />
+                  </h2>
+                </div>
 
-      {/* Priority Findings Preview */}
-      {latestAudit && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("dashboard.priorityFindings")}
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                {t("dashboard.priorityFindingsSubtitle")}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateFindings({ status: "issues" })}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#60A5FA] hover:text-[#93C5FD] transition-colors cursor-pointer"
-            >
-              <span>{t("dashboard.viewAllFindings")}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+                {/* Uniform Block 1: Description */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                    {t("findings.descriptionLabel")}
+                  </span>
+                  <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-3 text-xs leading-relaxed text-[var(--byakko-text-primary)]">
+                    <InlineCodeText text={selectedLocalized.description} />
+                  </div>
+                </div>
 
-          {priorityIssues.length > 0 ? (
-            <div className="space-y-3">
-              {priorityIssues.map((finding) => (
-                <FindingCard
-                  key={finding.id}
-                  finding={finding}
-                  defaultExpanded={autoExpandEvidence}
-                  compact
-                  onInspectInFindings={(f) =>
-                    onNavigateFindings({
-                      module: f.module,
-                      status: "all",
-                      query: f.ruleId,
-                    })
-                  }
-                />
-              ))}
-            </div>
-          ) : (
-            <Card className="p-5 text-xs text-[#34D399] flex items-center gap-2.5">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>{t("dashboard.noPriorityIssues")}</span>
-            </Card>
-          )}
+                {/* Uniform Block 2: Potential Impact */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                    {t("findings.potentialImpact")}
+                  </span>
+                  <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-3 text-xs leading-relaxed text-[var(--byakko-text-primary)]">
+                    <InlineCodeText text={selectedLocalized.potentialImpact} />
+                  </div>
+                </div>
+
+                {/* Uniform Block 3: Technical Evidence */}
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                      {t("findings.technicalEvidence")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyEvidence(selectedFinding)}
+                      className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                    >
+                      {copiedId === selectedFinding.id ? (
+                        <>
+                          <Check className="h-3 w-3 text-[var(--byakko-success)]" />
+                          <span>{t("common.copied")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          <span>{t("common.copy")}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="max-h-56 overflow-auto rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-code-bg)] p-3 font-mono text-xs leading-relaxed text-[var(--byakko-text-primary)] whitespace-pre-wrap break-words">
+                    {selectedFinding.technicalEvidence}
+                  </pre>
+                </div>
+
+                {/* Uniform Block 4: Recommended Action */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-accent)]">
+                    {t("findings.recommendedAction")}
+                  </span>
+                  <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-3 text-xs leading-relaxed text-[var(--byakko-text-primary)]">
+                    <InlineCodeText text={selectedLocalized.recommendedAction} />
+                  </div>
+                </div>
+
+                {(selectedFinding.requiresElevation ||
+                  selectedFinding.status === "inconclusive") && (
+                  <button
+                    type="button"
+                    disabled={runningAudit || !canRunAudit}
+                    onClick={onOpenElevatedAudit}
+                    className="inline-flex items-center justify-center gap-2 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>{t("privileged.auditButton")}</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </aside>
         </div>
       )}
     </div>
   );
-}
-
-function KpiButtonCard({
-  icon,
-  label,
-  value,
-  valueClass,
-  disabled,
-  onClick,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  valueClass: string;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="rounded-xl border border-[#1F2D3D] bg-[#121A24] p-5 text-left transition-colors hover:border-[#2B3E54] hover:bg-[#15202D] disabled:hover:border-[#1F2D3D] disabled:hover:bg-[#121A24] disabled:cursor-default cursor-pointer flex flex-col justify-between"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-[#94A3B8]">{label}</span>
-        {icon}
-      </div>
-      <span
-        className={`mt-4 text-3xl font-semibold tracking-tight tabular-nums ${valueClass}`}
-      >
-        {value}
-      </span>
-    </button>
-  );
-}
-
-function InfoRow({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <dt className="text-[#64748B] shrink-0">{label}</dt>
-      <dd
-        className={`truncate text-right text-[#E6EDF3] ${
-          mono ? "font-mono text-[11px]" : ""
-        }`}
-        title={value}
-      >
-        {value}
-      </dd>
-    </div>
-  );
-}
-
-function ModuleIcon({ module }: { module: ModuleId }) {
-  const cls = "h-4 w-4 text-[#64748B] shrink-0";
-  switch (module) {
-    case "firewall":
-      return <Shield className={cls} />;
-    case "updates":
-      return <Activity className={cls} />;
-    case "ssh":
-      return <KeyRound className={cls} />;
-    case "network":
-      return <Network className={cls} />;
-    case "startup":
-      return <Power className={cls} />;
-    case "permissions":
-      return <UserCheck className={cls} />;
-    case "security_config":
-      return <SlidersHorizontal className={cls} />;
-    case "applications":
-      return <Package className={cls} />;
-  }
 }

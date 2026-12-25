@@ -11,6 +11,13 @@ use std::collections::HashMap;
 use std::fs;
 
 pub const SUPPORTED_LANGUAGES: &[&str] = &["en", "ru"];
+pub const SUPPORTED_THEME_CONCEPTS: &[&str] = &[
+    "soft-graphite",
+    "warm-neutral",
+    "arctic-neutral",
+    "byakko-ink",
+];
+pub const SUPPORTED_THEME_MODES: &[&str] = &["dark", "light"];
 
 impl Database {
     pub fn get_preferences(&self) -> AppResult<AppPreferences> {
@@ -47,6 +54,12 @@ impl Database {
                             prefs.auto_check_updates = parsed;
                         }
                     }
+                    "theme_concept" if SUPPORTED_THEME_CONCEPTS.contains(&value.as_str()) => {
+                        prefs.theme_concept = value;
+                    }
+                    "theme_mode" if SUPPORTED_THEME_MODES.contains(&value.as_str()) => {
+                        prefs.theme_mode = value;
+                    }
                     _ => {}
                 }
             }
@@ -76,6 +89,8 @@ impl Database {
                     "auto_check_updates",
                     prefs.auto_check_updates.to_string(),
                 ),
+                ("theme_concept", prefs.theme_concept.clone()),
+                ("theme_mode", prefs.theme_mode.clone()),
             ];
 
             for (key, value) in entries {
@@ -542,6 +557,20 @@ pub fn validate_preferences(prefs: &AppPreferences) -> AppResult<()> {
             "history_retention_days must be between 1 and 3650".to_string(),
         ));
     }
+    if !SUPPORTED_THEME_CONCEPTS.contains(&prefs.theme_concept.as_str()) {
+        return Err(AppError::Validation(format!(
+            "Unsupported theme_concept '{}'. Allowed values: {}",
+            prefs.theme_concept,
+            SUPPORTED_THEME_CONCEPTS.join(", ")
+        )));
+    }
+    if !SUPPORTED_THEME_MODES.contains(&prefs.theme_mode.as_str()) {
+        return Err(AppError::Validation(format!(
+            "Unsupported theme_mode '{}'. Allowed values: {}",
+            prefs.theme_mode,
+            SUPPORTED_THEME_MODES.join(", ")
+        )));
+    }
     Ok(())
 }
 
@@ -575,12 +604,30 @@ mod tests {
             auto_expand_evidence: true,
             history_retention_days: 180,
             auto_check_updates: true,
+            theme_concept: "arctic-neutral".to_string(),
+            theme_mode: "light".to_string(),
         };
 
         db.update_preferences(&updated)
             .expect("update preferences");
         let reloaded = db.get_preferences().expect("reload preferences");
         assert_eq!(reloaded, updated);
+    }
+
+    #[test]
+    fn rejects_invalid_theme_preferences() {
+        let (_dir, db) = test_db();
+        let bad_concept = AppPreferences {
+            theme_concept: "neon-purple".to_string(),
+            ..AppPreferences::default()
+        };
+        assert!(db.update_preferences(&bad_concept).is_err());
+
+        let bad_mode = AppPreferences {
+            theme_mode: "sepia".to_string(),
+            ..AppPreferences::default()
+        };
+        assert!(db.update_preferences(&bad_mode).is_err());
     }
 
     #[test]

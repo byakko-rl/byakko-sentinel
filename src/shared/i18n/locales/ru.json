@@ -139,6 +139,13 @@
     "title": "Находки безопасности",
     "subtitle": "Фильтрация и детальный разбор находок, технических доказательств и рекомендаций",
     "searchPlaceholder": "Поиск по заголовку, коду правила, компоненту или доказательствам...",
+    "searchShort": "Поиск находок…",
+    "allSeverities": "Уровень: все",
+    "allModules": "Модуль: все",
+    "resetFilters": "Сброс",
+    "noMatchingFindings": "По выбранным фильтрам ничего не найдено.",
+    "descriptionLabel": "Описание",
+    "goodLabel": "Хорошо",
     "filterStatus": "Статус",
     "filterSeverity": "Уровень риска",
     "filterModule": "Модуль",
@@ -235,7 +242,40 @@
     "rootAccessDescription": "Одноразовая read-only проверка через системный Polkit (pkexec) для полного покрытия: живые правила брандмауэра, root-процессы на портах, правила NOPASSWD в /etc/sudoers и статистика профилей AppArmor.",
     "rootAccessAction": "Настроить и запустить с root",
     "rootAccessStatusAvailable": "Polkit (pkexec) доступен",
-    "rootAccessStatusUnavailable": "pkexec не найден в системе"
+    "rootAccessStatusUnavailable": "pkexec не найден в системе",
+    "appearanceTitle": "Оформление и тема",
+    "appearanceDescription": "Выберите светлый или тёмный режим (клавиша T переключает с любого экрана) и одну из 4 цветовых палитр Byakko.",
+    "themeModeLabel": "Режим темы",
+    "themeModeHint": "Контрастность WCAG AA (≥ 4.5:1) в обоих режимах.",
+    "themeDark": "Тёмная",
+    "themeLight": "Светлая",
+    "themePaletteLabel": "Цветовая палитра",
+    "palettes": {
+      "soft-graphite": {
+        "name": "Soft Graphite",
+        "desc": "Спокойный графит и шалфей"
+      },
+      "warm-neutral": {
+        "name": "Warm Neutral",
+        "desc": "Тёплый камень и терракота"
+      },
+      "arctic-neutral": {
+        "name": "Arctic Neutral",
+        "desc": "Холодный сланец и бирюза"
+      },
+      "byakko-ink": {
+        "name": "Byakko Alabaster & Ink",
+        "desc": "Монохромная тушь и алебастр"
+      }
+    }
+  },
+  "overview": {
+    "findingsSection": "Находки аудита",
+    "scopePriority": "Приоритетные",
+    "scopeAll": "Все",
+    "clickModuleToFilter": "Клик — фильтр по модулю",
+    "toggleMenu": "Развернуть / свернуть меню навигации",
+    "selectFindingHint": "Выберите находку слева, чтобы увидеть влияние, доказательства и рекомендации."
   },
   "privileged": {
     "modalTitle": "Расширенный read-only аудит (права root)",

@@ -3,7 +3,6 @@ import { AlertTriangle } from "lucide-react";
 import { Layout } from "@/app/Layout";
 import { AuditPage } from "@/features/audit/AuditPage";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
-import { FindingsPage } from "@/features/findings/FindingsPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import {
@@ -22,13 +21,10 @@ import type {
   AppInfo,
   AppPreferences,
   AuditRun,
-  FindingsInitialFilter,
   ModuleId,
   NavigationSection,
   StorageStats,
-  SupportedLocale,
 } from "@/shared/types";
-import { Card } from "@/shared/ui/Primitives";
 import { ElevatedAuditModal } from "@/shared/ui/ElevatedAuditModal";
 
 const DEFAULT_PREFERENCES: AppPreferences = {
@@ -36,6 +32,8 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   autoExpandEvidence: false,
   historyRetentionDays: 90,
   autoCheckUpdates: false,
+  themeConcept: "soft-graphite",
+  themeMode: "dark",
 };
 
 function formatError(err: unknown): string {
@@ -57,13 +55,10 @@ interface AppContentProps {
   runtimeWarning: boolean;
   errorMessage: string | null;
   availableUpdateVersion: string | null;
-  findingsFilter: FindingsInitialFilter | null;
   onRunAudit: (modules?: ModuleId[]) => Promise<void>;
   onOpenElevatedAudit: () => void;
-  onNavigateFindings: (filter: FindingsInitialFilter) => void;
   onRefreshData: () => Promise<void>;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
-  onQuickLocaleChange: (locale: SupportedLocale) => Promise<void>;
 }
 
 function AppContent({
@@ -78,13 +73,10 @@ function AppContent({
   runtimeWarning,
   errorMessage,
   availableUpdateVersion,
-  findingsFilter,
   onRunAudit,
   onOpenElevatedAudit,
-  onNavigateFindings,
   onRefreshData,
   onSavePreferences,
-  onQuickLocaleChange,
 }: AppContentProps) {
   const { t } = useI18n();
   const canRunAudit = !runtimeWarning;
@@ -93,27 +85,29 @@ function AppContent({
     <Layout
       activeSection={section}
       onSelectSection={setSection}
-      locale={preferences.language}
-      onChangeLocale={(loc) => void onQuickLocaleChange(loc)}
-      appInfo={appInfo}
+      runningAudit={runningAudit}
+      canRunAudit={canRunAudit}
+      onRunFullAudit={() => void onRunAudit(undefined)}
+      onOpenElevatedAudit={onOpenElevatedAudit}
     >
+      {/* Inline System Notices (hairline banners, no floating SaaS cards) */}
       {runtimeWarning && (
-        <Card className="mb-6 border-[#F59E0B]/30 bg-[#1C1912] p-4 flex items-start gap-3">
-          <AlertTriangle className="h-4 w-4 text-[#FBBF24] mt-0.5 shrink-0" />
-          <div className="text-xs">
-            <div className="font-semibold text-[#FDE68A]">
+        <div className="flex items-start gap-2.5 border-b border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] px-5 py-2.5 text-xs shrink-0">
+          <AlertTriangle className="h-4 w-4 text-[var(--byakko-warning)] mt-0.5 shrink-0" />
+          <div>
+            <span className="font-semibold text-[var(--byakko-warning)]">
               {t("common.desktopRuntimeRequired")}
-            </div>
-            <p className="mt-1 text-[#94A3B8]">
-              {t("common.desktopRuntimeHint")}
-            </p>
+            </span>{" "}
+            <span className="text-[var(--byakko-text-secondary)]">
+              — {t("common.desktopRuntimeHint")}
+            </span>
           </div>
-        </Card>
+        </div>
       )}
 
       {availableUpdateVersion && (
-        <Card className="mb-6 border-[#3B82F6]/35 bg-[#111E33] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="font-medium text-[#93C5FD]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-info-border)] bg-[var(--byakko-info-soft)] px-5 py-2 text-xs shrink-0">
+          <span className="font-medium text-[var(--byakko-info)]">
             {t("settings.updateAvailable").replace(
               "{version}",
               availableUpdateVersion,
@@ -122,21 +116,21 @@ function AppContent({
           <button
             type="button"
             onClick={() => setSection("settings")}
-            className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8] transition-colors cursor-pointer"
+            className="rounded-[4px] bg-[var(--byakko-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] transition-colors cursor-pointer"
           >
             {t("nav.settings")}
           </button>
-        </Card>
+        </div>
       )}
 
       {errorMessage && (
-        <Card className="mb-6 border-[#EF4444]/30 bg-[#1D1214] p-4 text-xs text-[#F87171]">
+        <div className="border-b border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-5 py-2.5 text-xs text-[var(--byakko-error)] shrink-0">
           {t("common.errorPrefix")}: {errorMessage}
-        </Card>
+        </div>
       )}
 
       {loading ? (
-        <div className="py-16 text-center text-sm text-[#94A3B8]">
+        <div className="flex flex-1 items-center justify-center text-xs text-[var(--byakko-text-muted)]">
           {t("common.loading")}
         </div>
       ) : (
@@ -148,10 +142,8 @@ function AppContent({
               latestAudit={latestAudit}
               runningAudit={runningAudit}
               canRunAudit={canRunAudit}
-              autoExpandEvidence={preferences.autoExpandEvidence}
               onRunFullAudit={() => void onRunAudit(undefined)}
-              onNavigate={setSection}
-              onNavigateFindings={onNavigateFindings}
+              onOpenElevatedAudit={onOpenElevatedAudit}
             />
           )}
           {section === "audit" && (
@@ -161,14 +153,6 @@ function AppContent({
               canRunAudit={canRunAudit}
               autoExpandEvidence={preferences.autoExpandEvidence}
               onRunAudit={(mods) => void onRunAudit(mods)}
-              onOpenElevatedAudit={onOpenElevatedAudit}
-            />
-          )}
-          {section === "findings" && (
-            <FindingsPage
-              latestAudit={latestAudit}
-              initialFilter={findingsFilter}
-              autoExpandEvidence={preferences.autoExpandEvidence}
             />
           )}
           {section === "reports" && (
@@ -183,7 +167,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.3.0"}
+              appVersion={appInfo?.version ?? "0.4.0"}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}
               onSavePreferences={onSavePreferences}
@@ -213,8 +197,41 @@ export default function App() {
   const [elevatedRunning, setElevatedRunning] = useState(false);
   const [elevatedError, setElevatedError] = useState<string | null>(null);
   const [elevatedCancelled, setElevatedCancelled] = useState(false);
-  const [findingsFilter, setFindingsFilter] =
-    useState<FindingsInitialFilter | null>(null);
+
+  // Sync Byakko theme tokens onto <html>
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      "data-concept",
+      preferences.themeConcept,
+    );
+    document.documentElement.setAttribute("data-mode", preferences.themeMode);
+  }, [preferences.themeConcept, preferences.themeMode]);
+
+  const handleSavePreferences = useCallback(async (next: AppPreferences) => {
+    setPreferences(next);
+    if (!isTauriRuntime()) {
+      return;
+    }
+    const saved = await updatePreferences(next);
+    setPreferences(saved);
+    const stats = await getStorageStats();
+    setStorageStats(stats);
+  }, []);
+
+  // Global hotkey: KeyT toggles Light / Dark on any keyboard layout (EN/RU)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code === "KeyT") {
+        const nextMode = preferences.themeMode === "dark" ? "light" : "dark";
+        void handleSavePreferences({ ...preferences, themeMode: nextMode });
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [preferences, handleSavePreferences]);
 
   const loadBootstrap = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -231,7 +248,10 @@ export default function App() {
         getLatestAudit(),
       ]);
       setAppInfo(info);
-      setPreferences(prefs);
+      setPreferences({
+        ...DEFAULT_PREFERENCES,
+        ...prefs,
+      });
       setStorageStats(stats);
       setLatestAudit(audit);
 
@@ -241,7 +261,7 @@ export default function App() {
             if (upd) setAvailableUpdateVersion(upd.version);
           })
           .catch(() => {
-            // Silent background opt-in check: manual check in Settings shows details.
+            // Silent opt-in check
           });
       }
     } catch (err) {
@@ -305,14 +325,6 @@ export default function App() {
     }
   }, []);
 
-  const handleNavigateFindings = useCallback(
-    (filter: FindingsInitialFilter) => {
-      setFindingsFilter({ ...filter });
-      setSection("findings");
-    },
-    [],
-  );
-
   const handleRefreshData = useCallback(async () => {
     if (!isTauriRuntime()) return;
     const [stats, audit] = await Promise.all([
@@ -322,25 +334,6 @@ export default function App() {
     setStorageStats(stats);
     setLatestAudit(audit);
   }, []);
-
-  const handleSavePreferences = useCallback(async (next: AppPreferences) => {
-    if (!isTauriRuntime()) {
-      setPreferences(next);
-      return;
-    }
-    const saved = await updatePreferences(next);
-    setPreferences(saved);
-    const stats = await getStorageStats();
-    setStorageStats(stats);
-  }, []);
-
-  const handleQuickLocaleChange = useCallback(
-    async (locale: SupportedLocale) => {
-      const next: AppPreferences = { ...preferences, language: locale };
-      await handleSavePreferences(next);
-    },
-    [preferences, handleSavePreferences],
-  );
 
   return (
     <I18nProvider locale={preferences.language}>
@@ -356,13 +349,10 @@ export default function App() {
         runtimeWarning={runtimeWarning}
         errorMessage={errorMessage}
         availableUpdateVersion={availableUpdateVersion}
-        findingsFilter={findingsFilter}
         onRunAudit={handleRunAudit}
         onOpenElevatedAudit={handleOpenElevatedAudit}
-        onNavigateFindings={handleNavigateFindings}
         onRefreshData={handleRefreshData}
         onSavePreferences={handleSavePreferences}
-        onQuickLocaleChange={handleQuickLocaleChange}
       />
       <ElevatedAuditModal
         open={elevatedModalOpen}

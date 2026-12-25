@@ -112,26 +112,29 @@ export function ElevatedAuditModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="elevated-modal-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#2B3E54] bg-[#121A24] shadow-[0_24px_64px_rgba(0,0,0,0.65)]">
+      <div
+        style={{ boxShadow: "var(--byakko-shadow)" }}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-md border border-[var(--byakko-border)] bg-[var(--byakko-surface)]"
+      >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-[#1F2D3D] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--byakko-border)] px-5 py-3.5">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#3B82F6]/30 bg-[#142338] text-[#60A5FA]">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)]">
               <KeyRound className="h-4 w-4" />
             </div>
             <div>
               <h2
                 id="elevated-modal-title"
-                className="text-base font-semibold text-[#E6EDF3]"
+                className="text-sm font-semibold text-[var(--byakko-text-primary)]"
               >
                 {t("privileged.modalTitle")}
               </h2>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
+              <p className="mt-0.5 text-xs text-[var(--byakko-text-secondary)]">
                 {t("privileged.modalSubtitle")}
               </p>
             </div>
@@ -142,92 +145,92 @@ export function ElevatedAuditModal({
             disabled={running}
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#17212E] hover:text-[#E6EDF3] disabled:opacity-40 cursor-pointer"
+            className="rounded-[5px] p-1.5 text-[var(--byakko-text-muted)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-40 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          {/* Safety Guarantee */}
-          <div className="rounded-lg border border-[#1F3A33] bg-[#0F1B18] p-3.5 flex items-start gap-2.5 text-xs text-[#CBD5E1]">
-            <Lock className="h-4 w-4 text-[#34D399] mt-0.5 shrink-0" />
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          <div className="rounded-[5px] border border-[var(--byakko-success-border)] bg-[var(--byakko-success-soft)] p-3 flex items-start gap-2.5 text-xs text-[var(--byakko-text-primary)]">
+            <Lock className="h-4 w-4 text-[var(--byakko-success)] mt-0.5 shrink-0" />
             <span className="leading-relaxed">{t("privileged.safetyNote")}</span>
           </div>
 
-          {/* Feedback Notices */}
           {cancelled && (
-            <div className="rounded-lg border border-[#3B2E1A] bg-[#19150E] p-3 text-xs text-[#FBBF24] flex items-center gap-2">
+            <div className="rounded-[5px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] p-3 text-xs text-[var(--byakko-warning)] flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{t("privileged.cancelledNotice")}</span>
             </div>
           )}
 
           {errorMessage && (
-            <div className="rounded-lg border border-[#EF4444]/35 bg-[#1D1214] p-3 text-xs text-[#F87171]">
+            <div className="rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] p-3 text-xs text-[var(--byakko-error)]">
               {t("common.errorPrefix")}: {errorMessage}
             </div>
           )}
 
           {plan && !plan.pkexecAvailable && !plan.alreadyPrivileged && (
-            <div className="rounded-lg border border-[#3B2E1A] bg-[#19150E] p-3 text-xs text-[#FBBF24]">
+            <div className="rounded-[5px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] p-3 text-xs text-[var(--byakko-warning)]">
               {t("privileged.pkexecMissing")}
             </div>
           )}
 
           {/* Probe Checklist */}
-          <div className="space-y-2.5">
-            <div className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
               {t("privileged.selectProbesLabel")}
             </div>
 
-            {plan?.probes.map((probe) => {
-              const checked = selected.includes(probe.module);
-              return (
-                <div
-                  key={probe.module}
-                  onClick={() => !running && toggleModule(probe.module)}
-                  className={`rounded-lg border p-3 transition-colors cursor-pointer ${
-                    checked
-                      ? "border-[#2B4362] bg-[#142030]"
-                      : "border-[#1F2D3D] bg-[#0E141B] hover:border-[#2B3E54]"
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      disabled={running}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleModule(probe.module);
-                      }}
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer ${
-                        checked
-                          ? "border-[#3B82F6] bg-[#2563EB] text-white"
-                          : "border-[#2B3E54] bg-[#0B0F14] text-transparent"
-                      }`}
-                    >
-                      <Check className="h-3 w-3" strokeWidth={2.5} />
-                    </button>
+            <div className="overflow-hidden rounded-[5px] border border-[var(--byakko-border)] divide-y divide-[var(--byakko-border)]">
+              {plan?.probes.map((probe) => {
+                const checked = selected.includes(probe.module);
+                return (
+                  <div
+                    key={probe.module}
+                    onClick={() => !running && toggleModule(probe.module)}
+                    className={`p-3 transition-colors cursor-pointer ${
+                      checked
+                        ? "bg-[var(--byakko-accent-soft)]"
+                        : "bg-[var(--byakko-surface)] hover:bg-[var(--byakko-surface-hover)]"
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
+                        disabled={running}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleModule(probe.module);
+                        }}
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-colors cursor-pointer ${
+                          checked
+                            ? "border-[var(--byakko-accent)] bg-[var(--byakko-accent)] text-[var(--byakko-accent-fg)]"
+                            : "border-[var(--byakko-border)] bg-[var(--byakko-bg)] text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3 w-3" strokeWidth={2.5} />
+                      </button>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-semibold text-[#E6EDF3]">
-                          {t(`audit.modules.${probe.module}.name`)}
-                        </span>
-                        <Badge tone="neutral">{probe.module}</Badge>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-[var(--byakko-text-primary)]">
+                            {t(`audit.modules.${probe.module}.name`)}
+                          </span>
+                          <Badge tone="neutral">{probe.module}</Badge>
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--byakko-text-secondary)] leading-relaxed">
+                          <InlineCodeText text={t(probe.reasonKey)} />
+                        </p>
                       </div>
-                      <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
-                        <InlineCodeText text={t(probe.reasonKey)} />
-                      </p>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
 
           {/* Editable / Copyable Command Block */}
@@ -235,9 +238,9 @@ export function ElevatedAuditModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="privileged-commands-editor"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1]"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--byakko-text-secondary)]"
               >
-                <Terminal className="h-3.5 w-3.5 text-[#60A5FA]" />
+                <Terminal className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
                 <span>{t("privileged.commandsPreviewLabel")}</span>
               </label>
 
@@ -249,7 +252,7 @@ export function ElevatedAuditModal({
                       setUserEdited(false);
                       setCustomCommandText(generatedCommandText);
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-[#223143] bg-[#0E141B] px-2.5 py-1 text-[11px] text-[#94A3B8] hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>{t("privileged.resetCommands")}</span>
@@ -260,11 +263,11 @@ export function ElevatedAuditModal({
                   type="button"
                   disabled={customCommandText.trim().length === 0}
                   onClick={() => void handleCopy()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[#2B3E54] bg-[#17212E] px-2.5 py-1 text-[11px] font-medium text-[#E6EDF3] hover:bg-[#1E2B3B] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-40 cursor-pointer"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3 w-3 text-[#34D399]" />
+                      <Check className="h-3 w-3 text-[var(--byakko-success)]" />
                       <span>{t("common.copied")}</span>
                     </>
                   ) : (
@@ -286,22 +289,22 @@ export function ElevatedAuditModal({
                 setCustomCommandText(e.target.value);
               }}
               spellCheck={false}
-              className="w-full rounded-lg border border-[#223143] bg-[#090D12] p-3 font-mono text-[11.5px] leading-relaxed text-[#CBD5E1] outline-none focus:border-[#3B82F6] resize-y"
+              className="w-full rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-code-bg)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--byakko-text-primary)] outline-none focus:border-[var(--byakko-accent)] resize-y"
             />
 
-            <p className="text-[11px] leading-relaxed text-[#64748B]">
+            <p className="text-[11px] leading-relaxed text-[var(--byakko-text-muted)]">
               {t("privileged.commandsSecurityNote")}
             </p>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#1F2D3D] bg-[#0E141B] px-6 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-5 py-3">
           <button
             type="button"
             disabled={running}
             onClick={onClose}
-            className="rounded-lg border border-[#2B3E54] bg-[#121A24] px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#17212E] disabled:opacity-40 cursor-pointer"
+            className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-40 cursor-pointer"
           >
             {t("reports.cancel")}
           </button>
@@ -310,7 +313,7 @@ export function ElevatedAuditModal({
             type="button"
             disabled={!canRunPkexec}
             onClick={() => onConfirmRun(selected)}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             {running ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

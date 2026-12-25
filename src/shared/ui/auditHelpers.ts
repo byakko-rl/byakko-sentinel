@@ -54,17 +54,17 @@ export function moduleStatusTone(status: ModuleExecutionStatus): BadgeTone {
 }
 
 export function scoreColorClass(score: number | null): string {
-  if (score === null) return "text-[#64748B]";
-  if (score >= 80) return "text-[#34D399]";
-  if (score >= 55) return "text-[#FBBF24]";
-  return "text-[#F87171]";
+  if (score === null) return "text-[var(--byakko-text-muted)]";
+  if (score >= 80) return "text-[var(--byakko-success)]";
+  if (score >= 55) return "text-[var(--byakko-warning)]";
+  return "text-[var(--byakko-error)]";
 }
 
 export function scoreBarColorClass(score: number | null): string {
-  if (score === null) return "bg-[#334155]";
-  if (score >= 80) return "bg-[#10B981]";
-  if (score >= 55) return "bg-[#F59E0B]";
-  return "bg-[#EF4444]";
+  if (score === null) return "bg-[var(--byakko-border)]";
+  if (score >= 80) return "bg-[var(--byakko-success)]";
+  if (score >= 55) return "bg-[var(--byakko-warning)]";
+  return "bg-[var(--byakko-error)]";
 }
 
 const SEVERITY_RANK: Record<Severity, number> = {

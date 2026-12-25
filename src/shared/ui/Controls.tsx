@@ -19,8 +19,8 @@ interface DarkSelectProps<T extends string = string> {
 }
 
 /**
- * Custom dark dropdown control that renders identically across WebKitGTK (Linux),
- * WebView2 (Windows), and WebKit (macOS), avoiding native white GTK select popups.
+ * Theme-aware custom dropdown control that renders identically across WebKitGTK (Linux),
+ * WebView2 (Windows), and WebKit (macOS), avoiding native unstyled GTK select popups.
  */
 export function DarkSelect<T extends string = string>({
   value,
@@ -72,8 +72,8 @@ export function DarkSelect<T extends string = string>({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border border-[#223143] bg-[#0E141B] text-left text-xs font-medium text-[#E6EDF3] transition-colors hover:border-[#334A66] focus:border-[#3B82F6] focus:outline-none cursor-pointer ${
-          compact ? "px-2.5 py-1.5" : "px-3 py-2"
+        className={`flex w-full items-center justify-between gap-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] text-left text-xs font-medium text-[var(--byakko-text-primary)] transition-colors hover:bg-[var(--byakko-surface-hover)] focus:border-[var(--byakko-accent)] focus:outline-none cursor-pointer ${
+          compact ? "px-2.5 py-1" : "px-3 py-1.5"
         }`}
       >
         <span className="flex items-center gap-2 min-w-0">
@@ -81,8 +81,8 @@ export function DarkSelect<T extends string = string>({
           <span className="truncate">{selected?.label ?? value}</span>
         </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-[#64748B] transition-transform duration-150 ${
-            open ? "rotate-180 text-[#94A3B8]" : ""
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--byakko-text-muted)] transition-transform duration-150 ${
+            open ? "rotate-180 text-[var(--byakko-text-primary)]" : ""
           }`}
         />
       </button>
@@ -91,7 +91,8 @@ export function DarkSelect<T extends string = string>({
         <div
           role="listbox"
           aria-labelledby={buttonId}
-          className={`absolute z-50 mt-1.5 max-h-64 min-w-full overflow-y-auto rounded-lg border border-[#2B3E54] bg-[#121A24] p-1 shadow-[0_12px_32px_rgba(0,0,0,0.55)] ${
+          style={{ boxShadow: "var(--byakko-shadow)" }}
+          className={`absolute z-50 mt-1 max-h-64 min-w-full overflow-y-auto rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] p-1 ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >
@@ -107,15 +108,15 @@ export function DarkSelect<T extends string = string>({
                   onChange(opt.value);
                   setOpen(false);
                 }}
-                className={`flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-2 text-left text-xs transition-colors cursor-pointer ${
+                className={`flex w-full items-center justify-between gap-3 rounded-[4px] px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
                   isSelected
-                    ? "bg-[#1B2A3D] text-[#E6EDF3] font-medium"
-                    : "text-[#CBD5E1] hover:bg-[#172231] hover:text-white"
+                    ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-medium"
+                    : "text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)]"
                 }`}
               >
                 <span className="truncate">{opt.label}</span>
                 {isSelected && (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--byakko-accent)]" />
                 )}
               </button>
             );
@@ -147,15 +148,17 @@ export function DarkSwitch({
       aria-checked={checked}
       aria-label={ariaLabel}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none ${
+      className={`relative inline-flex h-[18px] w-[34px] shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none ${
         checked
-          ? "border-[#3B82F6] bg-[#2563EB]"
-          : "border-[#2B3E54] bg-[#0E141B]"
+          ? "border-[var(--byakko-accent)] bg-[var(--byakko-accent)]"
+          : "border-[var(--byakko-border)] bg-[var(--byakko-bg)]"
       }`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#E6EDF3] transition-transform ${
-          checked ? "translate-x-4" : "translate-x-0.5"
+        className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+          checked
+            ? "translate-x-[17px] bg-[var(--byakko-accent-fg)]"
+            : "translate-x-[2px] bg-[var(--byakko-text-secondary)]"
         }`}
       />
     </button>
@@ -174,7 +177,7 @@ export function InlineCodeText({ text }: { text: string }) {
           return (
             <code
               key={idx}
-              className="rounded border border-[#223143] bg-[#090D12] px-1.5 py-0.5 font-mono text-[11px] text-[#93C5FD]"
+              className="rounded-[3px] border border-[var(--byakko-border)] bg-[var(--byakko-code-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--byakko-text-primary)]"
             >
               {seg.slice(1, -1)}
             </code>
@@ -221,7 +224,6 @@ export function NumberStepper({
     if (!el) return;
 
     function handleWheel(event: WheelEvent) {
-      // Lock parent page scrolling while adjusting the value with the mouse wheel
       event.preventDefault();
       event.stopPropagation();
 
@@ -249,7 +251,6 @@ export function NumberStepper({
   }
 
   function handleInputChange(rawStr: string) {
-    // Allow clearing and typing digits freely
     const digitsOnly = rawStr.replace(/[^\d]/g, "");
     setText(digitsOnly);
     if (digitsOnly.length === 0) return;
@@ -277,16 +278,16 @@ export function NumberStepper({
   return (
     <div
       ref={containerRef}
-      className="inline-flex items-center rounded-lg border border-[#2B3E54] bg-[#0E141B] overflow-hidden focus-within:border-[#3B82F6]"
+      className="inline-flex items-center overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] focus-within:border-[var(--byakko-accent)]"
     >
       <button
         type="button"
         aria-label="Decrease value"
         disabled={value <= min}
         onClick={() => applyClamped(value - 1)}
-        className="flex h-9 w-10 items-center justify-center border-r border-[#223143] bg-[#121A24] text-[#CBD5E1] hover:bg-[#1B2736] hover:text-white active:bg-[#223143] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        className="flex h-8 w-9 items-center justify-center border-r border-[var(--byakko-border)] bg-[var(--byakko-surface)] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
       >
-        <Minus className="h-4 w-4" />
+        <Minus className="h-3.5 w-3.5" />
       </button>
 
       <input
@@ -297,7 +298,7 @@ export function NumberStepper({
         value={text}
         onChange={(e) => handleInputChange(e.target.value)}
         onBlur={handleBlur}
-        className="h-9 w-20 bg-transparent px-2 text-center font-mono text-sm font-medium text-[#E6EDF3] outline-none tabular-nums"
+        className="h-8 w-16 bg-transparent px-2 text-center font-mono text-xs font-medium text-[var(--byakko-text-primary)] outline-none tabular-nums"
       />
 
       <button
@@ -305,9 +306,9 @@ export function NumberStepper({
         aria-label="Increase value"
         disabled={value >= max}
         onClick={() => applyClamped(value + 1)}
-        className="flex h-9 w-10 items-center justify-center border-l border-[#223143] bg-[#121A24] text-[#CBD5E1] hover:bg-[#1B2736] hover:text-white active:bg-[#223143] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+        className="flex h-8 w-9 items-center justify-center border-l border-[var(--byakko-border)] bg-[var(--byakko-surface)] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
       >
-        <Plus className="h-4 w-4" />
+        <Plus className="h-3.5 w-3.5" />
       </button>
     </div>
   );

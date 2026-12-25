@@ -1,15 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   Check,
-  Database,
   Download,
   FolderOpen,
-  Globe,
   KeyRound,
   Loader2,
-  Lock,
   RefreshCw,
-  Sliders,
 } from "lucide-react";
 import type { Update } from "@tauri-apps/plugin-updater";
 import {
@@ -22,8 +18,10 @@ import type {
   AppPreferences,
   StorageStats,
   SupportedLocale,
+  ThemeConcept,
+  ThemeMode,
 } from "@/shared/types";
-import { Card, SectionHeader, formatBytes } from "@/shared/ui/Primitives";
+import { SectionHeader, formatBytes } from "@/shared/ui/Primitives";
 import { DarkSelect, DarkSwitch, NumberStepper } from "@/shared/ui/Controls";
 
 interface SettingsPageProps {
@@ -42,6 +40,16 @@ type UpdateCheckState =
   | { kind: "available"; update: Update }
   | { kind: "installing"; progressText: string }
   | { kind: "unavailable"; detail: string };
+
+const PALETTE_OPTIONS: Array<{
+  id: ThemeConcept;
+  swatches: [string, string, string];
+}> = [
+  { id: "soft-graphite", swatches: ["#141817", "#5EA685", "#EEF2F0"] },
+  { id: "warm-neutral", swatches: ["#1B1815", "#D47B52", "#F3EDE4"] },
+  { id: "arctic-neutral", swatches: ["#10171B", "#49AAB0", "#EBF2F4"] },
+  { id: "byakko-ink", swatches: ["#101113", "#818791", "#F2F3F5"] },
+];
 
 export function SettingsPage({
   preferences,
@@ -69,7 +77,31 @@ export function SettingsPage({
     draft.language !== preferences.language ||
     draft.autoExpandEvidence !== preferences.autoExpandEvidence ||
     draft.historyRetentionDays !== preferences.historyRetentionDays ||
-    draft.autoCheckUpdates !== preferences.autoCheckUpdates;
+    draft.autoCheckUpdates !== preferences.autoCheckUpdates ||
+    draft.themeConcept !== preferences.themeConcept ||
+    draft.themeMode !== preferences.themeMode;
+
+  async function applyThemeImmediately(
+    nextConcept: ThemeConcept,
+    nextMode: ThemeMode,
+  ) {
+    const next: AppPreferences = {
+      ...draft,
+      themeConcept: nextConcept,
+      themeMode: nextMode,
+    };
+    setDraft(next);
+    setErrorMsg(null);
+    try {
+      await onSavePreferences(next);
+    } catch (err) {
+      const msg =
+        typeof err === "object" && err !== null && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err);
+      setErrorMsg(msg);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -151,387 +183,455 @@ export function SettingsPage({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-1 flex-col min-h-0">
       <SectionHeader
         title={t("settings.title")}
         subtitle={t("settings.subtitle")}
-      />
-
-      <form onSubmit={handleSave} className="space-y-5">
-        {/* Localization */}
-        <Card className="p-6">
-          <div className="flex items-start gap-3 pb-4 border-b border-[#1F2D3D]">
-            <Globe className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("settings.localizationTitle")}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
-                {t("settings.localizationDescription")}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <label
-              htmlFor="language-select"
-              className="text-xs font-medium text-[#E6EDF3]"
-            >
-              {t("settings.languageLabel")}
-            </label>
-            <DarkSelect
-              id="language-select"
-              ariaLabel={t("settings.languageLabel")}
-              value={draft.language}
-              align="right"
-              className="w-full sm:w-56"
-              onChange={(val) =>
-                setDraft({
-                  ...draft,
-                  language: val as SupportedLocale,
-                })
-              }
-              options={LOCALE_OPTIONS.map((opt) => ({
-                value: opt.code,
-                label: `${opt.nativeLabel} (${opt.code.toUpperCase()})`,
-              }))}
-            />
-          </div>
-        </Card>
-
-        {/* Behavior & Retention */}
-        <Card className="p-6">
-          <div className="flex items-start gap-3 pb-4 border-b border-[#1F2D3D]">
-            <Sliders className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("settings.behaviorTitle")}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
-                {t("settings.behaviorDescription")}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <label
-                  htmlFor="auto-expand-evidence"
-                  className="text-xs font-medium text-[#E6EDF3]"
-                >
-                  {t("settings.autoExpandLabel")}
-                </label>
-                <p className="mt-0.5 text-xs text-[#64748B]">
-                  {t("settings.autoExpandHint")}
-                </p>
-              </div>
-              <DarkSwitch
-                id="auto-expand-evidence"
-                ariaLabel={t("settings.autoExpandLabel")}
-                checked={draft.autoExpandEvidence}
-                onChange={(checked) =>
-                  setDraft({ ...draft, autoExpandEvidence: checked })
-                }
-              />
-            </div>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-[#1F2D3D] pt-4">
-              <div>
-                <label
-                  htmlFor="retention-days"
-                  className="text-xs font-medium text-[#E6EDF3]"
-                >
-                  {t("settings.retentionLabel")}
-                </label>
-                <p className="mt-0.5 text-xs text-[#64748B]">
-                  {t("settings.retentionHint")}
-                </p>
-              </div>
-              <NumberStepper
-                id="retention-days"
-                ariaLabel={t("settings.retentionLabel")}
-                value={draft.historyRetentionDays}
-                min={1}
-                max={3650}
-                onChange={(nextVal) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    historyRetentionDays: nextVal,
-                  }))
-                }
-              />
-            </div>
-          </div>
-        </Card>
-
-        {/* Application Updates (Opt-in Signed GitHub Releases) */}
-        <Card className="p-6">
-          <div className="flex items-start gap-3 pb-4 border-b border-[#1F2D3D]">
-            <RefreshCw className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("settings.updatesTitle")}
-              </h2>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
-                {t("settings.updatesDescription")}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-4">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <label
-                  htmlFor="auto-check-updates"
-                  className="text-xs font-medium text-[#E6EDF3]"
-                >
-                  {t("settings.autoCheckUpdatesLabel")}
-                </label>
-                <p className="mt-0.5 text-xs text-[#64748B]">
-                  {t("settings.autoCheckUpdatesHint")}
-                </p>
-              </div>
-              <DarkSwitch
-                id="auto-check-updates"
-                ariaLabel={t("settings.autoCheckUpdatesLabel")}
-                checked={draft.autoCheckUpdates}
-                onChange={(checked) =>
-                  setDraft({ ...draft, autoCheckUpdates: checked })
-                }
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#1F2D3D] pt-4 text-xs">
-              <div className="space-y-1">
-                <div className="text-[#94A3B8]">
-                  {t("settings.currentVersionLabel")}:{" "}
-                  <span className="font-mono text-[#E6EDF3]">v{appVersion}</span>
-                </div>
-                <div className="text-[#64748B] font-mono text-[11px]">
-                  {t("settings.updateChannelLabel")}: GitHub Releases (byakko-rl/byakko-sentinel)
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={
-                  !canUseDesktopRuntime ||
-                  updateState.kind === "checking" ||
-                  updateState.kind === "installing"
-                }
-                onClick={() => void handleCheckUpdates()}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#2B3E54] bg-[#17212E] px-3.5 py-2 text-xs font-medium text-[#E6EDF3] hover:bg-[#1E2B3B] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
-              >
-                {updateState.kind === "checking" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {updateState.kind === "checking"
-                    ? t("settings.checkingUpdates")
-                    : t("settings.checkForUpdates")}
-                </span>
-              </button>
-            </div>
-
-            {updateState.kind === "up_to_date" && (
-              <div className="rounded-lg border border-[#10B981]/30 bg-[#0F1E18] px-3.5 py-2.5 text-xs text-[#34D399] flex items-center gap-2">
-                <Check className="h-4 w-4 shrink-0" />
-                <span>{t("settings.upToDate")}</span>
-              </div>
+        action={
+          <div className="flex items-center gap-3">
+            {savedNotice && (
+              <span className="inline-flex items-center gap-1 text-xs text-[var(--byakko-success)]">
+                <Check className="h-3.5 w-3.5" />
+                {t("common.saved")}
+              </span>
             )}
-
-            {updateState.kind === "available" && (
-              <div className="rounded-lg border border-[#3B82F6]/35 bg-[#122036] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs">
-                  <div className="font-semibold text-[#93C5FD]">
-                    {t("settings.updateAvailable").replace(
-                      "{version}",
-                      updateState.update.version,
-                    )}
-                  </div>
-                  {updateState.update.body && (
-                    <p className="mt-1 text-[#CBD5E1] whitespace-pre-wrap">
-                      {updateState.update.body}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleInstallUpdate(updateState.update)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] transition-colors cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{t("settings.installAndRestart")}</span>
-                </button>
-              </div>
-            )}
-
-            {updateState.kind === "installing" && (
-              <div className="rounded-lg border border-[#3B82F6]/30 bg-[#122036] px-3.5 py-2.5 text-xs text-[#93C5FD] flex items-center gap-2">
-                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                <span>{updateState.progressText}</span>
-              </div>
-            )}
-
-            {updateState.kind === "unavailable" && (
-              <div className="rounded-lg border border-[#3B2E1A] bg-[#19150E] px-3.5 py-2.5 text-xs text-[#CBD5E1] space-y-1">
-                <div className="text-[#FBBF24]">
-                  {t("settings.updateUnavailableHint")}
-                </div>
-                <div className="font-mono text-[11px] text-[#94A3B8] break-all">
-                  {updateState.detail}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Unified Save Bar for Preferences */}
-          <div className="mt-5 flex items-center justify-between gap-4 border-t border-[#1F2D3D] pt-4">
-            <div className="min-h-5 text-xs">
-              {errorMsg && (
-                <span className="text-[#F87171]">
-                  {t("common.errorPrefix")}: {errorMsg}
-                </span>
-              )}
-              {savedNotice && (
-                <span className="inline-flex items-center gap-1.5 text-[#34D399]">
-                  <Check className="h-3.5 w-3.5" />
-                  {t("common.saved")}
-                </span>
-              )}
-            </div>
-
             <button
               type="submit"
+              form="sentinel-settings-form"
               disabled={!isDirty || saving}
-              className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {saving ? t("common.saving") : t("common.saveChanges")}
             </button>
           </div>
-        </Card>
-      </form>
+        }
+      />
 
-      {/* Elevated Audit (On-Demand Root via Polkit) */}
-      <Card className="p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3 max-w-2xl">
-            <KeyRound className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
+      {errorMsg && (
+        <div className="border-b border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-5 py-2.5 text-xs text-[var(--byakko-error)] shrink-0">
+          {t("common.errorPrefix")}: {errorMsg}
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto px-7 py-5">
+        <form
+          id="sentinel-settings-form"
+          onSubmit={handleSave}
+          className="max-w-[920px] divide-y divide-[var(--byakko-border)]"
+        >
+          {/* 1. Appearance & Theme (4 Palettes × Light/Dark) */}
+          <section className="grid grid-cols-1 gap-5 py-5 first:pt-1 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
-                {t("settings.rootAccessTitle")}
+              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("settings.appearanceTitle")}
               </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
-                {t("settings.rootAccessDescription")}
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.appearanceDescription")}
               </p>
             </div>
-          </div>
 
-          <button
-            type="button"
-            disabled={!canUseDesktopRuntime}
-            onClick={onOpenElevatedAudit}
-            className="inline-flex items-center gap-2 rounded-lg border border-[#3B82F6]/40 bg-[#17263D] px-4 py-2 text-xs font-medium text-[#93C5FD] hover:bg-[#1E3352] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>{t("settings.rootAccessAction")}</span>
-          </button>
-        </div>
-      </Card>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                    {t("settings.themeModeLabel")}
+                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                    {t("settings.themeModeHint")}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-label={t("settings.themeModeLabel")}
+                  className="inline-flex overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void applyThemeImmediately(draft.themeConcept, "dark")
+                    }
+                    className={`px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                      draft.themeMode === "dark"
+                        ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                        : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                    }`}
+                  >
+                    {t("settings.themeDark")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void applyThemeImmediately(draft.themeConcept, "light")
+                    }
+                    className={`border-l border-[var(--byakko-border)] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                      draft.themeMode === "light"
+                        ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                        : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                    }`}
+                  >
+                    {t("settings.themeLight")}
+                  </button>
+                </div>
+              </div>
 
-      {/* Local Storage Info */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <Card className="p-6">
-          <div className="flex items-start gap-3 pb-4 border-b border-[#1F2D3D]">
-            <Database className="h-4 w-4 text-[#60A5FA] mt-0.5 shrink-0" />
+              <div>
+                <div className="mb-2 text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                  {t("settings.themePaletteLabel")}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {PALETTE_OPTIONS.map((pal) => {
+                    const active = draft.themeConcept === pal.id;
+                    return (
+                      <button
+                        key={pal.id}
+                        type="button"
+                        onClick={() =>
+                          void applyThemeImmediately(pal.id, draft.themeMode)
+                        }
+                        className={`flex items-center justify-between gap-3 rounded-[5px] border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          active
+                            ? "border-[var(--byakko-accent)] bg-[var(--byakko-accent-soft)]"
+                            : "border-[var(--byakko-border)] bg-[var(--byakko-bg)] hover:bg-[var(--byakko-surface-hover)]"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[12.5px] font-semibold text-[var(--byakko-text-primary)]">
+                            {t(`settings.palettes.${pal.id}.name`)}
+                          </div>
+                          <div className="truncate text-[11px] text-[var(--byakko-text-muted)]">
+                            {t(`settings.palettes.${pal.id}.desc`)}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 gap-1">
+                          {pal.swatches.map((hex) => (
+                            <span
+                              key={hex}
+                              style={{ backgroundColor: hex }}
+                              className="h-3 w-3 rounded-[3px] border border-black/20"
+                            />
+                          ))}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. Localization */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
+              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("settings.localizationTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.localizationDescription")}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <label
+                htmlFor="language-select"
+                className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+              >
+                {t("settings.languageLabel")}
+              </label>
+              <DarkSelect
+                id="language-select"
+                ariaLabel={t("settings.languageLabel")}
+                value={draft.language}
+                align="right"
+                className="w-52"
+                onChange={(val) =>
+                  setDraft({ ...draft, language: val as SupportedLocale })
+                }
+                options={LOCALE_OPTIONS.map((opt) => ({
+                  value: opt.code,
+                  label: `${opt.nativeLabel} (${opt.code.toUpperCase()})`,
+                }))}
+              />
+            </div>
+          </section>
+
+          {/* 3. Audit View & Local Storage */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+            <div>
+              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.storageTitle")}
               </h2>
-              <p className="mt-0.5 text-xs text-[#94A3B8]">
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
                 {t("settings.storageDescription")}
               </p>
             </div>
-          </div>
 
-          {storageStats ? (
-            <dl className="mt-4 space-y-3 text-xs">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <dt className="text-[#64748B]">{t("settings.dbPath")}</dt>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <label
+                    htmlFor="auto-expand-evidence"
+                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                  >
+                    {t("settings.autoExpandLabel")}
+                  </label>
+                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                    {t("settings.autoExpandHint")}
+                  </p>
+                </div>
+                <DarkSwitch
+                  id="auto-expand-evidence"
+                  ariaLabel={t("settings.autoExpandLabel")}
+                  checked={draft.autoExpandEvidence}
+                  onChange={(checked) =>
+                    setDraft({ ...draft, autoExpandEvidence: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <label
+                    htmlFor="retention-days"
+                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                  >
+                    {t("settings.retentionLabel")}
+                  </label>
+                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                    {t("settings.retentionHint")}
+                  </p>
+                </div>
+                <NumberStepper
+                  id="retention-days"
+                  ariaLabel={t("settings.retentionLabel")}
+                  value={draft.historyRetentionDays}
+                  min={1}
+                  max={3650}
+                  onChange={(nextVal) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      historyRetentionDays: nextVal,
+                    }))
+                  }
+                />
+              </div>
+
+              {storageStats && (
+                <div className="space-y-2 border-t border-[var(--byakko-border)] pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                        {t("settings.dbPath")}
+                      </div>
+                      <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                        {storageStats.databasePath}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canUseDesktopRuntime}
+                      onClick={() => void handleOpenFolder()}
+                      className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                      <span>{t("settings.openFolder")}</span>
+                    </button>
+                  </div>
+                  {folderError && (
+                    <p className="text-[11px] text-[var(--byakko-error)]">
+                      {folderError}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-5 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                    <span>
+                      {t("settings.dbSize")}:{" "}
+                      <strong className="text-[var(--byakko-text-primary)]">
+                        {formatBytes(storageStats.databaseSizeBytes)}
+                      </strong>
+                    </span>
+                    <span>
+                      {t("settings.schemaVersion")}:{" "}
+                      <strong className="text-[var(--byakko-text-primary)]">
+                        v{storageStats.schemaVersion}
+                      </strong>
+                    </span>
+                    <span>
+                      {t("settings.savedAudits")}:{" "}
+                      <strong className="text-[var(--byakko-text-primary)]">
+                        {storageStats.auditRunsCount}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 4. Updates & Privileges */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+            <div>
+              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("settings.updatesTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.updatesDescription")}
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <label
+                    htmlFor="auto-check-updates"
+                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                  >
+                    {t("settings.autoCheckUpdatesLabel")}
+                  </label>
+                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                    {t("settings.autoCheckUpdatesHint")}
+                  </p>
+                </div>
+                <DarkSwitch
+                  id="auto-check-updates"
+                  ariaLabel={t("settings.autoCheckUpdatesLabel")}
+                  checked={draft.autoCheckUpdates}
+                  onChange={(checked) =>
+                    setDraft({ ...draft, autoCheckUpdates: checked })
+                  }
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="text-xs">
+                  <div className="text-[var(--byakko-text-primary)]">
+                    {t("settings.currentVersionLabel")}:{" "}
+                    <span className="font-mono font-semibold">
+                      v{appVersion}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                    GitHub Releases (byakko-rl/byakko-sentinel)
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    !canUseDesktopRuntime ||
+                    updateState.kind === "checking" ||
+                    updateState.kind === "installing"
+                  }
+                  onClick={() => void handleCheckUpdates()}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                >
+                  {updateState.kind === "checking" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {updateState.kind === "checking"
+                      ? t("settings.checkingUpdates")
+                      : t("settings.checkForUpdates")}
+                  </span>
+                </button>
+              </div>
+
+              {updateState.kind === "up_to_date" && (
+                <div className="rounded-[5px] border border-[var(--byakko-success-border)] bg-[var(--byakko-success-soft)] px-3 py-2 text-xs text-[var(--byakko-success)] flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>{t("settings.upToDate")}</span>
+                </div>
+              )}
+
+              {updateState.kind === "available" && (
+                <div className="rounded-[5px] border border-[var(--byakko-info-border)] bg-[var(--byakko-info-soft)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-[var(--byakko-info)]">
+                      {t("settings.updateAvailable").replace(
+                        "{version}",
+                        updateState.update.version,
+                      )}
+                    </div>
+                    {updateState.update.body && (
+                      <p className="mt-1 text-[var(--byakko-text-secondary)] whitespace-pre-wrap">
+                        {updateState.update.body}
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
-                    disabled={!canUseDesktopRuntime}
-                    onClick={() => void handleOpenFolder()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-[#2B3E54] bg-[#17212E] px-2.5 py-1 text-xs font-medium text-[#E6EDF3] hover:bg-[#1E2B3B] disabled:opacity-45 transition-colors cursor-pointer"
+                    onClick={() => void handleInstallUpdate(updateState.update)}
+                    className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] cursor-pointer"
                   >
-                    <FolderOpen className="h-3.5 w-3.5 text-[#60A5FA]" />
-                    <span>{t("settings.openFolder")}</span>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{t("settings.installAndRestart")}</span>
                   </button>
                 </div>
-                <dd className="mt-1.5 break-all rounded-md border border-[#1F2D3D] bg-[#0B0F14] px-2.5 py-1.5 font-mono text-[11px] text-[#94A3B8]">
-                  {storageStats.databasePath}
-                </dd>
-                {folderError && (
-                  <p className="mt-1 text-[11px] text-[#F87171]">
-                    {folderError}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-[#64748B]">{t("settings.dbSize")}</dt>
-                <dd className="font-mono text-[#E6EDF3] tabular-nums">
-                  {formatBytes(storageStats.databaseSizeBytes)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-[#64748B]">{t("settings.schemaVersion")}</dt>
-                <dd className="font-mono text-[#E6EDF3] tabular-nums">
-                  v{storageStats.schemaVersion}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between">
-                <dt className="text-[#64748B]">{t("settings.savedAudits")}</dt>
-                <dd className="font-mono text-[#E6EDF3] tabular-nums">
-                  {storageStats.auditRunsCount}
-                </dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="mt-4 text-xs text-[#64748B]">
-              {t("common.notAvailable")}
-            </p>
-          )}
-        </Card>
+              )}
 
-        <Card className="p-6">
-          <div className="flex items-start gap-3 pb-4 border-b border-[#1F2D3D]">
-            <Lock className="h-4 w-4 text-[#34D399] mt-0.5 shrink-0" />
+              {updateState.kind === "installing" && (
+                <div className="rounded-[5px] border border-[var(--byakko-info-border)] bg-[var(--byakko-info-soft)] px-3 py-2 text-xs text-[var(--byakko-info)] flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                  <span>{updateState.progressText}</span>
+                </div>
+              )}
+
+              {updateState.kind === "unavailable" && (
+                <div className="rounded-[5px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] px-3 py-2 text-xs space-y-1">
+                  <div className="text-[var(--byakko-warning)]">
+                    {t("settings.updateUnavailableHint")}
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--byakko-text-secondary)] break-all">
+                    {updateState.detail}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--byakko-border)] pt-4">
+                <div>
+                  <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                    {t("settings.rootAccessTitle")}
+                  </div>
+                  <div className="mt-0.5 max-w-md text-[11.5px] text-[var(--byakko-text-muted)]">
+                    {t("settings.rootAccessDescription")}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!canUseDesktopRuntime}
+                  onClick={onOpenElevatedAudit}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                  <span>{t("settings.rootAccessAction")}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Privacy Guarantees */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-sm font-semibold text-[#E6EDF3]">
+              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.privacyTitle")}
               </h2>
             </div>
-          </div>
-
-          <ul className="mt-4 space-y-2.5 text-xs text-[#94A3B8]">
-            <li className="flex items-start gap-2">
-              <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#34D399] shrink-0" />
-              <span>{t("settings.privacyItem1")}</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#34D399] shrink-0" />
-              <span>{t("settings.privacyItem2")}</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#34D399] shrink-0" />
-              <span>{t("settings.privacyItem3")}</span>
-            </li>
-          </ul>
-        </Card>
+            <ul className="space-y-2 text-xs text-[var(--byakko-text-secondary)]">
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--byakko-success)]" />
+                <span>{t("settings.privacyItem1")}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--byakko-success)]" />
+                <span>{t("settings.privacyItem2")}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--byakko-success)]" />
+                <span>{t("settings.privacyItem3")}</span>
+              </li>
+            </ul>
+          </section>
+        </form>
       </div>
     </div>
   );

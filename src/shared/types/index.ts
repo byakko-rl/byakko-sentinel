@@ -25,12 +25,15 @@ export type ModuleExecutionStatus =
 
 export type SupportedLocale = "en" | "ru";
 
-export type NavigationSection =
-  | "dashboard"
-  | "audit"
-  | "findings"
-  | "reports"
-  | "settings";
+export type ThemeConcept =
+  | "soft-graphite"
+  | "warm-neutral"
+  | "arctic-neutral"
+  | "byakko-ink";
+
+export type ThemeMode = "dark" | "light";
+
+export type NavigationSection = "dashboard" | "audit" | "reports" | "settings";
 
 export interface Finding {
   id: string;
@@ -123,6 +126,8 @@ export interface AppPreferences {
   autoExpandEvidence: boolean;
   historyRetentionDays: number;
   autoCheckUpdates: boolean;
+  themeConcept: ThemeConcept;
+  themeMode: ThemeMode;
 }
 
 export interface StorageStats {

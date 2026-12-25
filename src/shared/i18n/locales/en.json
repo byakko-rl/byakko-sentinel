@@ -139,6 +139,13 @@
     "title": "Security Findings",
     "subtitle": "Filter and inspect verified findings, raw technical evidence, and remediation guidance",
     "searchPlaceholder": "Search title, rule ID, component, or technical evidence...",
+    "searchShort": "Search findings...",
+    "allSeverities": "Severity: All",
+    "allModules": "Module: All",
+    "resetFilters": "Reset",
+    "noMatchingFindings": "No findings match the current filters.",
+    "descriptionLabel": "Description",
+    "goodLabel": "Good",
     "filterStatus": "Status",
     "filterSeverity": "Severity",
     "filterModule": "Module",
@@ -235,7 +242,40 @@
     "rootAccessDescription": "Run a one-shot privileged read-only inspection via Polkit (pkexec) to verify live firewall rules, root-owned listening processes, /etc/sudoers NOPASSWD rules, and AppArmor profile counts.",
     "rootAccessAction": "Configure & Run Elevated Audit",
     "rootAccessStatusAvailable": "Polkit (pkexec) available",
-    "rootAccessStatusUnavailable": "pkexec not found on this host"
+    "rootAccessStatusUnavailable": "pkexec not found on this host",
+    "appearanceTitle": "Appearance & Theme",
+    "appearanceDescription": "Choose Light or Dark mode (press T anywhere to toggle) and one of the four Byakko color palettes.",
+    "themeModeLabel": "Theme mode",
+    "themeModeHint": "WCAG AA (>= 4.5:1) contrast in both modes.",
+    "themeDark": "Dark",
+    "themeLight": "Light",
+    "themePaletteLabel": "Color palette",
+    "palettes": {
+      "soft-graphite": {
+        "name": "Soft Graphite",
+        "desc": "Calm graphite & sage green"
+      },
+      "warm-neutral": {
+        "name": "Warm Neutral",
+        "desc": "Warm stone & terracotta"
+      },
+      "arctic-neutral": {
+        "name": "Arctic Neutral",
+        "desc": "Cool slate & arctic teal"
+      },
+      "byakko-ink": {
+        "name": "Byakko Alabaster & Ink",
+        "desc": "Monochrome alabaster & ink"
+      }
+    }
+  },
+  "overview": {
+    "findingsSection": "Audit Findings",
+    "scopePriority": "Priority",
+    "scopeAll": "All",
+    "clickModuleToFilter": "Click a module to filter",
+    "toggleMenu": "Expand / collapse navigation menu",
+    "selectFindingHint": "Select a finding to inspect details, impact, and remediation."
   },
   "privileged": {
     "modalTitle": "Elevated Read-Only Audit (Root)",

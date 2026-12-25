@@ -1,159 +1,206 @@
-import React from "react";
+import React, { useState } from "react";
 import {
-  FileText,
-  Globe,
-  LayoutDashboard,
-  Lock,
+  Clock,
+  KeyRound,
+  LayoutGrid,
+  Loader2,
+  Menu,
+  Play,
   Settings,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { LOCALE_OPTIONS, useI18n } from "@/shared/i18n";
-import type {
-  AppInfo,
-  NavigationSection,
-  SupportedLocale,
-} from "@/shared/types";
-import { Badge } from "@/shared/ui/Primitives";
-import { DarkSelect } from "@/shared/ui/Controls";
+import { useI18n } from "@/shared/i18n";
+import type { NavigationSection } from "@/shared/types";
 
 interface LayoutProps {
   activeSection: NavigationSection;
   onSelectSection: (section: NavigationSection) => void;
-  locale: SupportedLocale;
-  onChangeLocale: (locale: SupportedLocale) => void;
-  appInfo: AppInfo | null;
+  runningAudit: boolean;
+  canRunAudit: boolean;
+  onRunFullAudit: () => void;
+  onOpenElevatedAudit: () => void;
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: Array<{
+const TOP_NAV_ITEMS: Array<{
   id: NavigationSection;
   labelKey: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
-  { id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
-  { id: "audit", labelKey: "nav.audit", icon: ShieldCheck },
-  { id: "findings", labelKey: "nav.findings", icon: ShieldAlert },
-  { id: "reports", labelKey: "nav.reports", icon: FileText },
-  { id: "settings", labelKey: "nav.settings", icon: Settings },
+  { id: "dashboard", labelKey: "nav.dashboard", icon: ShieldCheck },
+  { id: "audit", labelKey: "nav.audit", icon: LayoutGrid },
+  { id: "reports", labelKey: "nav.reports", icon: Clock },
 ];
 
 export function Layout({
   activeSection,
   onSelectSection,
-  locale,
-  onChangeLocale,
-  appInfo,
+  runningAudit,
+  canRunAudit,
+  onRunFullAudit,
+  onOpenElevatedAudit,
   children,
 }: LayoutProps) {
   const { t } = useI18n();
+  const [navExpanded, setNavExpanded] = useState(false);
+
+  const activeLabelKey =
+    activeSection === "settings"
+      ? "nav.settings"
+      : (TOP_NAV_ITEMS.find((i) => i.id === activeSection)?.labelKey ??
+        "nav.dashboard");
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#0B0F14] text-[#E6EDF3]">
-      {/* Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[#1F2D3D] bg-[#0E141B]">
-        {/* Brand */}
-        <div className="flex items-center gap-3 border-b border-[#1F2D3D] px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2B3E54] bg-[#141E2B] text-[#60A5FA]">
-            <Shield className="h-5 w-5" strokeWidth={1.9} />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--byakko-bg)] text-[var(--byakko-text-primary)]">
+      {/* Top Application Header (46px) */}
+      <header className="flex h-[46px] shrink-0 items-center justify-between border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] pr-4">
+        <div className="flex h-full items-center">
+          {/* Hamburger slot aligned directly above the 56px navigation rail */}
+          <div className="flex h-full w-[56px] shrink-0 items-center justify-center border-r border-[var(--byakko-border)]">
+            <button
+              type="button"
+              onClick={() => setNavExpanded((prev) => !prev)}
+              aria-expanded={navExpanded}
+              aria-label={t("overview.toggleMenu")}
+              title={t("overview.toggleMenu")}
+              className={`grid h-9 w-9 place-items-center rounded-[5px] border transition-colors cursor-pointer ${
+                navExpanded
+                  ? "border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)]"
+                  : "border-transparent text-[var(--byakko-text-secondary)] hover:border-[var(--byakko-border)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)]"
+              }`}
+            >
+              <Menu className="h-5 w-5" strokeWidth={1.9} />
+            </button>
           </div>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold tracking-[0.14em] text-[#E6EDF3]">
+
+          <div className="flex items-center gap-2.5 pl-4 min-w-0">
+            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border-[1.5px] border-[var(--byakko-accent)] text-[11px] font-bold text-[var(--byakko-accent)]">
+              B
+            </span>
+            <span className="text-[13.5px] font-semibold tracking-[-0.01em] whitespace-nowrap">
               {t("brand.name")}
-            </div>
-            <div className="truncate text-[11px] text-[#64748B]">
-              {t("brand.tagline")}
-            </div>
+            </span>
+            <span className="text-[var(--byakko-border)]">/</span>
+            <span className="truncate text-[12.5px] font-medium text-[var(--byakko-text-secondary)]">
+              {t(activeLabelKey)}
+            </span>
           </div>
         </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={runningAudit || !canRunAudit}
+            onClick={onOpenElevatedAudit}
+            className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+            <span>{t("privileged.auditButton")}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={runningAudit || !canRunAudit}
+            onClick={onRunFullAudit}
+            className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {runningAudit ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current" />
+            )}
+            <span>
+              {runningAudit
+                ? t("dashboard.runningAudit")
+                : t("dashboard.runFullAudit")}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Body: Expandable Left Rail (56px ↔ 204px) + Active View */}
+      <div className="flex flex-1 min-h-0">
+        <nav
+          aria-label="Main navigation"
+          className={`flex shrink-0 flex-col gap-1.5 overflow-hidden border-r border-[var(--byakko-border)] bg-[var(--byakko-bg)] py-2.5 transition-[width] duration-150 ease-out ${
+            navExpanded ? "w-[204px] px-2.5" : "w-[56px] px-[7px]"
+          }`}
+        >
+          {TOP_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
+                title={t(item.labelKey)}
                 onClick={() => onSelectSection(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                className={`relative flex h-[42px] w-full items-center rounded-[5px] border text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  navExpanded ? "gap-3 px-2.5" : "justify-center px-0"
+                } ${
                   active
-                    ? "bg-[#172333] text-[#E6EDF3] border border-[#2B3E54]"
-                    : "text-[#94A3B8] border border-transparent hover:bg-[#131C27] hover:text-[#E6EDF3]"
+                    ? "border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                    : "border-transparent text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)]"
                 }`}
               >
+                {active && (
+                  <span
+                    className={`absolute top-[7px] bottom-[7px] w-[3px] rounded-r-[2px] bg-[var(--byakko-accent)] ${
+                      navExpanded ? "-left-[11px]" : "-left-[8px]"
+                    }`}
+                  />
+                )}
                 <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    active ? "text-[#60A5FA]" : "text-[#64748B]"
+                  className={`h-5 w-5 shrink-0 ${
+                    active ? "text-[var(--byakko-accent)]" : ""
                   }`}
+                  strokeWidth={1.8}
                 />
-                <span className="truncate">{t(item.labelKey)}</span>
+                {navExpanded && (
+                  <span className="truncate">{t(item.labelKey)}</span>
+                )}
               </button>
             );
           })}
+
+          <div className="flex-1" />
+
+          {/* Settings pinned to bottom */}
+          <button
+            type="button"
+            title={t("nav.settings")}
+            onClick={() => onSelectSection("settings")}
+            className={`relative flex h-[42px] w-full items-center rounded-[5px] border text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              navExpanded ? "gap-3 px-2.5" : "justify-center px-0"
+            } ${
+              activeSection === "settings"
+                ? "border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                : "border-transparent text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)]"
+            }`}
+          >
+            {activeSection === "settings" && (
+              <span
+                className={`absolute top-[7px] bottom-[7px] w-[3px] rounded-r-[2px] bg-[var(--byakko-accent)] ${
+                  navExpanded ? "-left-[11px]" : "-left-[8px]"
+                }`}
+              />
+            )}
+            <Settings
+              className={`h-5 w-5 shrink-0 ${
+                activeSection === "settings" ? "text-[var(--byakko-accent)]" : ""
+              }`}
+              strokeWidth={1.8}
+            />
+            {navExpanded && (
+              <span className="truncate">{t("nav.settings")}</span>
+            )}
+          </button>
         </nav>
 
-        {/* Bottom Host & Security Posture Strip */}
-        <div className="border-t border-[#1F2D3D] p-4 space-y-2.5">
-          <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-            <Lock className="h-3.5 w-3.5 text-[#34D399] shrink-0" />
-            <span className="truncate">{t("brand.modeReadOnly")}</span>
-          </div>
-          {appInfo && (
-            <div className="flex items-center justify-between text-[11px] text-[#64748B] font-mono">
-              <span className="truncate">{appInfo.systemInfo.hostname}</span>
-              <span>v{appInfo.version}</span>
-            </div>
-          )}
+        {/* Active Workspace Pane */}
+        <div className="flex flex-1 flex-col min-w-0 min-h-0 bg-[var(--byakko-surface)]">
+          {children}
         </div>
-      </aside>
-
-      {/* Main Column */}
-      <div className="flex flex-1 flex-col min-w-0">
-        {/* Top Utility Bar */}
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#1F2D3D] bg-[#0E141B]/70 px-6 backdrop-blur-sm">
-          <div className="flex items-center gap-3 min-w-0">
-            <Badge tone="neutral">{t("common.localOnly")}</Badge>
-            {appInfo && (
-              <span className="hidden sm:inline truncate text-xs text-[#94A3B8] font-mono">
-                {appInfo.systemInfo.osName} · {appInfo.systemInfo.architecture}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3">
-            {appInfo && (
-              <Badge
-                tone={appInfo.systemInfo.isPrivileged ? "warning" : "success"}
-              >
-                {appInfo.systemInfo.isPrivileged
-                  ? t("common.privileged")
-                  : t("common.unprivileged")}
-              </Badge>
-            )}
-
-            <DarkSelect
-              ariaLabel={t("settings.languageLabel")}
-              value={locale}
-              onChange={(val) => onChangeLocale(val as SupportedLocale)}
-              compact
-              align="right"
-              className="w-36"
-              prefixIcon={<Globe className="h-3.5 w-3.5 text-[#64748B]" />}
-              options={LOCALE_OPTIONS.map((opt) => ({
-                value: opt.code,
-                label: opt.nativeLabel,
-              }))}
-            />
-          </div>
-        </header>
-
-        {/* Content Scroll Container */}
-        <main className="flex-1 overflow-y-auto px-8 py-7">
-          <div className="mx-auto max-w-6xl">{children}</div>
-        </main>
       </div>
     </div>
   );

@@ -9,7 +9,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`rounded-xl border border-[#1F2D3D] bg-[#121A24] shadow-[0_1px_0_rgba(255,255,255,0.03)_inset] ${className}`}
+      className={`rounded-md border border-[var(--byakko-border)] bg-[var(--byakko-surface)] ${className}`}
     >
       {children}
     </div>
@@ -26,13 +26,15 @@ export function SectionHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-[#1F2D3D]">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-[#E6EDF3]">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-5 py-3">
+      <div className="min-w-0">
+        <h1 className="text-[12px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-secondary)]">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1 text-sm text-[#94A3B8] max-w-3xl">{subtitle}</p>
+          <p className="mt-0.5 text-xs text-[var(--byakko-text-muted)]">
+            {subtitle}
+          </p>
         )}
       </div>
       {action && <div className="flex items-center gap-2">{action}</div>}
@@ -49,12 +51,17 @@ type BadgeTone =
   | "accent";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
-  neutral: "bg-[#17212E] text-[#94A3B8] border-[#263548]",
-  info: "bg-[#3B82F6]/10 text-[#60A5FA] border-[#3B82F6]/25",
-  success: "bg-[#10B981]/10 text-[#34D399] border-[#10B981]/25",
-  warning: "bg-[#F59E0B]/10 text-[#FBBF24] border-[#F59E0B]/25",
-  danger: "bg-[#EF4444]/10 text-[#F87171] border-[#EF4444]/25",
-  accent: "bg-[#6366F1]/10 text-[#A5B4FC] border-[#6366F1]/25",
+  neutral:
+    "bg-[var(--byakko-surface-elevated)] text-[var(--byakko-text-secondary)] border-[var(--byakko-border)]",
+  info: "bg-[var(--byakko-info-soft)] text-[var(--byakko-info)] border-[var(--byakko-info-border)]",
+  success:
+    "bg-[var(--byakko-success-soft)] text-[var(--byakko-success)] border-[var(--byakko-success-border)]",
+  warning:
+    "bg-[var(--byakko-warning-soft)] text-[var(--byakko-warning)] border-[var(--byakko-warning-border)]",
+  danger:
+    "bg-[var(--byakko-error-soft)] text-[var(--byakko-error)] border-[var(--byakko-error-border)]",
+  accent:
+    "bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)] border-[var(--byakko-accent-border)]",
 };
 
 export function Badge({
@@ -68,7 +75,7 @@ export function Badge({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-[3px] border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
     >
       {children}
     </span>
@@ -85,15 +92,17 @@ export function EmptyState({
   description: string;
 }) {
   return (
-    <Card className="p-10 text-center flex flex-col items-center justify-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-[#223143] bg-[#0E141B] text-[#64748B]">
+    <div className="flex flex-col items-center justify-center rounded-md border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-10 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-[var(--byakko-border)] bg-[var(--byakko-bg)] text-[var(--byakko-text-muted)]">
         {icon}
       </div>
-      <h2 className="mt-4 text-base font-medium text-[#E6EDF3]">{title}</h2>
-      <p className="mt-1.5 max-w-md text-sm text-[#94A3B8] leading-relaxed">
+      <h2 className="mt-3.5 text-sm font-semibold text-[var(--byakko-text-primary)]">
+        {title}
+      </h2>
+      <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
         {description}
       </p>
-    </Card>
+    </div>
   );
 }
 

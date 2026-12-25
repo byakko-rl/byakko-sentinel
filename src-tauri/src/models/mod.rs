@@ -147,6 +147,14 @@ pub struct AuditSummary {
     pub inconclusive_count: u32,
 }
 
+fn default_theme_concept() -> String {
+    "soft-graphite".to_string()
+}
+
+fn default_theme_mode() -> String {
+    "dark".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -155,6 +163,10 @@ pub struct AppPreferences {
     pub history_retention_days: u32,
     #[serde(default)]
     pub auto_check_updates: bool,
+    #[serde(default = "default_theme_concept")]
+    pub theme_concept: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
 }
 
 impl Default for AppPreferences {
@@ -164,6 +176,8 @@ impl Default for AppPreferences {
             auto_expand_evidence: false,
             history_retention_days: 90,
             auto_check_updates: false,
+            theme_concept: default_theme_concept(),
+            theme_mode: default_theme_mode(),
         }
     }
 }

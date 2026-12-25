@@ -33,7 +33,6 @@ import type {
 } from "@/shared/types";
 import {
   Badge,
-  Card,
   EmptyState,
   SectionHeader,
   formatBytes,
@@ -77,12 +76,10 @@ export function ReportsPage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
-  // Inspect state
   const [inspectedAudit, setInspectedAudit] = useState<AuditRun | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyAuditId, setBusyAuditId] = useState<string | null>(null);
 
-  // Compare state
   const [baseId, setBaseId] = useState<string>("");
   const [targetId, setTargetId] = useState<string>("");
   const [comparison, setComparison] = useState<AuditComparison | null>(null);
@@ -151,9 +148,7 @@ export function ReportsPage({
         .slice(0, 19);
       const defaultName = `byakko-sentinel-${audit.hostname}-${safeStamp}.${format}`;
       const destination = await pickReportSavePath(defaultName, format);
-      if (!destination) {
-        return;
-      }
+      if (!destination) return;
       const record = await exportAuditReport(audit.id, format, destination);
       setExportNotice(
         `${t("reports.exportSuccess")} ${record.filePath} (${formatBytes(record.sizeBytes)})`,
@@ -173,9 +168,7 @@ export function ReportsPage({
     try {
       await deleteAudit(auditId);
       setConfirmDeleteId(null);
-      if (inspectedAudit?.id === auditId) {
-        setInspectedAudit(null);
-      }
+      if (inspectedAudit?.id === auditId) setInspectedAudit(null);
       if (
         comparison &&
         (comparison.baseAuditId === auditId ||
@@ -207,58 +200,32 @@ export function ReportsPage({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="flex flex-1 flex-col min-h-0">
       <SectionHeader
         title={t("reports.title")}
         subtitle={t("reports.subtitle")}
+        action={
+          storageStats && (
+            <div className="flex items-center gap-4 font-mono text-xs text-[var(--byakko-text-secondary)]">
+              <span>
+                {t("reports.storedAudits")}:{" "}
+                <strong className="text-[var(--byakko-text-primary)]">
+                  {storageStats.auditRunsCount}
+                </strong>
+              </span>
+              <span>
+                {t("reports.exportedReports")}:{" "}
+                <strong className="text-[var(--byakko-text-primary)]">
+                  {storageStats.exportedReportsCount}
+                </strong>
+              </span>
+            </div>
+          )
+        }
       />
 
-      {/* Summary Counters */}
-      {storageStats && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Card className="p-5 flex items-center justify-between">
-            <span className="text-xs font-medium text-[#94A3B8]">
-              {t("reports.storedAudits")}
-            </span>
-            <span className="text-2xl font-semibold text-[#E6EDF3] tabular-nums">
-              {storageStats.auditRunsCount}
-            </span>
-          </Card>
-          <Card className="p-5 flex items-center justify-between">
-            <span className="text-xs font-medium text-[#94A3B8]">
-              {t("reports.exportedReports")}
-            </span>
-            <span className="text-2xl font-semibold text-[#E6EDF3] tabular-nums">
-              {storageStats.exportedReportsCount}
-            </span>
-          </Card>
-        </div>
-      )}
-
-      {/* Feedback Banners */}
-      {errorMsg && (
-        <Card className="border-[#EF4444]/30 bg-[#1D1214] p-4 text-xs text-[#F87171]">
-          {t("common.errorPrefix")}: {errorMsg}
-        </Card>
-      )}
-      {exportNotice && (
-        <Card className="border-[#10B981]/30 bg-[#0F1E18] p-4 text-xs text-[#34D399] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <Check className="h-4 w-4 shrink-0" />
-            <span className="break-all font-mono">{exportNotice}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setExportNotice(null)}
-            className="text-[#94A3B8] hover:text-white cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </Card>
-      )}
-
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[#1F2D3D] pb-3">
+      {/* Tabs Bar */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-5 shrink-0">
         <TabButton
           active={tab === "history"}
           onClick={() => setTab("history")}
@@ -279,442 +246,410 @@ export function ReportsPage({
         />
       </div>
 
-      {loading ? (
-        <div className="py-12 text-center text-xs text-[#94A3B8]">
-          {t("common.loading")}
+      {/* Feedback Notices */}
+      {errorMsg && (
+        <div className="border-b border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-5 py-2.5 text-xs text-[var(--byakko-error)] shrink-0">
+          {t("common.errorPrefix")}: {errorMsg}
         </div>
-      ) : (
-        <>
-          {/* TAB 1: AUDIT HISTORY */}
-          {tab === "history" && (
-            <div className="space-y-4">
-              {history.length === 0 ? (
-                <EmptyState
-                  icon={<FileText className="h-5 w-5" />}
-                  title={t("reports.emptyTitle")}
-                  description={t("reports.emptyDescription")}
-                />
-              ) : (
-                <div className="space-y-3">
-                  {history.map((item) => {
-                    const isBusy = busyAuditId === item.id;
-                    const isDeleting = confirmDeleteId === item.id;
-                    const critHigh = item.criticalCount + item.highCount;
-                    const medLow = item.mediumCount + item.lowCount;
+      )}
+      {exportNotice && (
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--byakko-success-border)] bg-[var(--byakko-success-soft)] px-5 py-2.5 text-xs text-[var(--byakko-success)] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Check className="h-4 w-4 shrink-0" />
+            <span className="break-all font-mono">{exportNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="text-[var(--byakko-text-muted)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-                    return (
-                      <Card key={item.id} className="p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-4">
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`text-lg font-semibold font-mono tabular-nums ${scoreColorClass(
-                                  item.score,
-                                )}`}
-                              >
-                                {item.score !== null ? `${item.score}/100` : "—"}
-                              </span>
-                              <Badge tone="info">
-                                {item.coveragePercent}%
-                              </Badge>
-                              <span className="text-xs font-medium text-[#E6EDF3]">
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto">
+        {loading ? (
+          <div className="py-12 text-center text-xs text-[var(--byakko-text-muted)]">
+            {t("common.loading")}
+          </div>
+        ) : (
+          <>
+            {/* TAB 1: AUDIT HISTORY */}
+            {tab === "history" && (
+              <div>
+                {history.length === 0 ? (
+                  <div className="p-6">
+                    <EmptyState
+                      icon={<FileText className="h-5 w-5" />}
+                      title={t("reports.emptyTitle")}
+                      description={t("reports.emptyDescription")}
+                    />
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--byakko-border)]">
+                    {history.map((item) => {
+                      const isBusy = busyAuditId === item.id;
+                      const isConfirming = confirmDeleteId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors ${
+                            inspectedAudit?.id === item.id
+                              ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
+                              : "hover:bg-[var(--byakko-surface-hover)]"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-4 min-w-0">
+                            <span
+                              className={`w-12 font-mono text-base font-semibold tabular-nums ${scoreColorClass(
+                                item.score,
+                              )}`}
+                            >
+                              {item.score ?? "—"}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-mono text-xs font-medium text-[var(--byakko-text-primary)]">
                                 {formatTimestamp(item.completedAt, locale)}
-                              </span>
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                                <span>{item.hostname}</span>
+                                <span>·</span>
+                                <span>
+                                  {t("dashboard.coverage")}:{" "}
+                                  {item.coveragePercent}%
+                                </span>
+                                <span>·</span>
+                                <span>{formatDuration(item.durationMs)}</span>
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-[#64748B]">
-                              <span>{item.hostname}</span>
-                              <span>·</span>
-                              <span>{item.osName}</span>
-                              <span>·</span>
-                              <span>{formatDuration(item.durationMs)}</span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <Badge tone={critHigh > 0 ? "danger" : "neutral"}>
-                                Crit/High: {critHigh}
-                              </Badge>
-                              <Badge tone={medLow > 0 ? "warning" : "neutral"}>
-                                Med/Low: {medLow}
-                              </Badge>
-                              <Badge tone="success">
-                                Pass: {item.passedCount}
-                              </Badge>
-                              {item.inconclusiveCount > 0 && (
-                                <Badge tone="accent">
-                                  Inc: {item.inconclusiveCount}
+                            <div className="flex items-center gap-1.5">
+                              {item.criticalCount + item.highCount > 0 && (
+                                <Badge tone="danger">
+                                  {item.criticalCount + item.highCount}{" "}
+                                  {t("severity.critical")}
                                 </Badge>
                               )}
+                              {item.mediumCount + item.lowCount > 0 && (
+                                <Badge tone="warning">
+                                  {item.mediumCount + item.lowCount}{" "}
+                                  {t("dashboard.warnings")}
+                                </Badge>
+                              )}
+                              <Badge tone="success">
+                                {item.passedCount} {t("findings.goodLabel")}
+                              </Badge>
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleInspect(item.id)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2B3E54] bg-[#17212E] px-3 py-1.5 text-xs font-medium text-[#E6EDF3] hover:bg-[#1E2B3B] disabled:opacity-45 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
                             >
                               <Eye className="h-3.5 w-3.5" />
                               <span>{t("reports.inspect")}</span>
                             </button>
-
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleExport(item, "json")}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#223143] bg-[#0E141B] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#3B82F6]/50 hover:text-white disabled:opacity-45 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11.5px] font-medium text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-45 cursor-pointer"
                             >
-                              <FileJson className="h-3.5 w-3.5 text-[#60A5FA]" />
+                              <FileJson className="h-3.5 w-3.5" />
                               <span>{t("reports.exportJson")}</span>
                             </button>
-
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleExport(item, "html")}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#223143] bg-[#0E141B] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#3B82F6]/50 hover:text-white disabled:opacity-45 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11.5px] font-medium text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-45 cursor-pointer"
                             >
-                              <FileCode2 className="h-3.5 w-3.5 text-[#34D399]" />
+                              <FileCode2 className="h-3.5 w-3.5" />
                               <span>{t("reports.exportHtml")}</span>
                             </button>
-
-                            {isDeleting ? (
-                              <div className="flex items-center gap-1.5">
+                            {isConfirming ? (
+                              <>
                                 <button
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleDelete(item.id)}
-                                  className="rounded-lg bg-[#DC2626] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#B91C1C] cursor-pointer"
+                                  className="rounded-[4px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-2 py-1 text-[11.5px] font-semibold text-[var(--byakko-error)] cursor-pointer"
                                 >
                                   {t("reports.confirmDelete")}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded-lg border border-[#2B3E54] bg-[#121A24] px-2.5 py-1.5 text-xs text-[#94A3B8] hover:text-white cursor-pointer"
+                                  className="rounded-[4px] border border-[var(--byakko-border)] px-2 py-1 text-[11.5px] text-[var(--byakko-text-secondary)] cursor-pointer"
                                 >
                                   {t("reports.cancel")}
                                 </button>
-                              </div>
+                              </>
                             ) : (
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => setConfirmDeleteId(item.id)}
                                 aria-label={t("reports.delete")}
-                                className="rounded-lg border border-[#223143] bg-[#0E141B] p-1.5 text-[#64748B] hover:border-[#EF4444]/40 hover:text-[#F87171] disabled:opacity-45 cursor-pointer"
+                                className="rounded-[4px] border border-transparent p-1.5 text-[var(--byakko-text-muted)] hover:border-[var(--byakko-error-border)] hover:bg-[var(--byakko-error-soft)] hover:text-[var(--byakko-error)] cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             )}
                           </div>
                         </div>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
+                      );
+                    })}
+                  </div>
+                )}
 
-              {/* Historical Audit Inspector Drawer/Panel */}
-              {inspectedAudit && (
-                <Card className="p-6 border-[#2B3E54] bg-[#101823] space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#1F2D3D] pb-4">
-                    <div>
-                      <div className="text-xs font-semibold uppercase tracking-wider text-[#60A5FA]">
-                        {t("reports.inspectingAudit")}
+                {/* Historical Audit Snapshot Drawer */}
+                {inspectedAudit && (
+                  <div className="border-t-2 border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-border)] pb-3">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                          {t("reports.inspectingAudit")}
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs text-[var(--byakko-text-primary)]">
+                          {formatTimestamp(inspectedAudit.completedAt, locale)} ·{" "}
+                          {inspectedAudit.systemInfo.hostname} ·{" "}
+                          {inspectedAudit.score.score ?? "—"}/100 (
+                          {inspectedAudit.score.coveragePercent}%)
+                        </div>
                       </div>
-                      <h3 className="mt-1 text-base font-semibold text-[#E6EDF3]">
-                        {formatTimestamp(inspectedAudit.completedAt, locale)} ·{" "}
-                        {inspectedAudit.systemInfo.hostname}
-                      </h3>
-                      <div className="mt-1 text-xs font-mono text-[#94A3B8]">
-                        Score:{" "}
-                        {inspectedAudit.score.score !== null
-                          ? `${inspectedAudit.score.score}/100`
-                          : "N/A"}{" "}
-                        · Coverage: {inspectedAudit.score.coveragePercent}% ·
-                        ID: {inspectedAudit.id}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedAudit(null)}
+                        className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>{t("reports.closeInspect")}</span>
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setInspectedAudit(null)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#2B3E54] bg-[#17212E] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-white cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      <span>{t("reports.closeInspect")}</span>
-                    </button>
+                    <div className="space-y-2.5">
+                      {sortFindingsByPriority(
+                        inspectedAudit.modules.flatMap((m) => m.findings),
+                      ).map((finding) => (
+                        <FindingCard
+                          key={finding.id}
+                          finding={finding}
+                          defaultExpanded={autoExpandEvidence}
+                        />
+                      ))}
+                    </div>
                   </div>
+                )}
+              </div>
+            )}
 
-                  <div className="space-y-3">
-                    {sortFindingsByPriority(
-                      inspectedAudit.modules.flatMap((m) => m.findings),
-                    ).map((f) => (
-                      <FindingCard
-                        key={f.id}
-                        finding={f}
-                        defaultExpanded={autoExpandEvidence}
-                      />
-                    ))}
-                  </div>
-                </Card>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: COMPARE AUDITS */}
-          {tab === "compare" && (
-            <div className="space-y-5">
-              {history.length < 2 ? (
-                <EmptyState
-                  icon={<GitCompare className="h-5 w-5" />}
-                  title={t("reports.tabCompare")}
-                  description={t("reports.compareNeedTwo")}
-                />
-              ) : (
-                <>
-                  <Card className="p-5">
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-12 items-end">
-                      <div className="md:col-span-5">
-                        <label
-                          htmlFor="base-audit-select"
-                          className="block text-xs font-medium text-[#94A3B8] mb-1.5"
-                        >
+            {/* TAB 2: COMPARE AUDITS */}
+            {tab === "compare" && (
+              <div className="p-5 space-y-5">
+                {history.length < 2 ? (
+                  <EmptyState
+                    icon={<GitCompare className="h-5 w-5" />}
+                    title={t("reports.tabCompare")}
+                    description={t("reports.compareNeedTwo")}
+                  />
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-end gap-3 border-b border-[var(--byakko-border)] pb-4">
+                      <div className="flex flex-col gap-1 min-w-[230px]">
+                        <label className="text-[11px] font-medium text-[var(--byakko-text-muted)]">
                           {t("reports.baseAuditLabel")}
                         </label>
                         <DarkSelect
-                          id="base-audit-select"
-                          ariaLabel={t("reports.baseAuditLabel")}
                           value={baseId}
                           onChange={setBaseId}
-                          options={history.map((h) => ({
-                            value: h.id,
-                            label: `${formatTimestamp(h.completedAt, locale)} — ${
-                              h.score !== null ? `${h.score}/100` : "N/A"
-                            } (${h.hostname})`,
+                          options={history.map((a) => ({
+                            value: a.id,
+                            label: `${formatTimestamp(a.completedAt, locale)} (${a.score ?? "—"}/100)`,
                           }))}
                         />
                       </div>
 
-                      <div className="md:col-span-5">
-                        <label
-                          htmlFor="target-audit-select"
-                          className="block text-xs font-medium text-[#94A3B8] mb-1.5"
-                        >
+                      <div className="flex flex-col gap-1 min-w-[230px]">
+                        <label className="text-[11px] font-medium text-[var(--byakko-text-muted)]">
                           {t("reports.targetAuditLabel")}
                         </label>
                         <DarkSelect
-                          id="target-audit-select"
-                          ariaLabel={t("reports.targetAuditLabel")}
                           value={targetId}
                           onChange={setTargetId}
-                          options={history.map((h) => ({
-                            value: h.id,
-                            label: `${formatTimestamp(h.completedAt, locale)} — ${
-                              h.score !== null ? `${h.score}/100` : "N/A"
-                            } (${h.hostname})`,
+                          options={history.map((a) => ({
+                            value: a.id,
+                            label: `${formatTimestamp(a.completedAt, locale)} (${a.score ?? "—"}/100)`,
                           }))}
                         />
                       </div>
 
-                      <div className="md:col-span-2">
-                        <button
-                          type="button"
-                          disabled={
-                            comparing ||
-                            !baseId ||
-                            !targetId ||
-                            baseId === targetId
-                          }
-                          onClick={() => void handleCompare()}
-                          className="w-full rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                        >
+                      <button
+                        type="button"
+                        disabled={comparing || !baseId || !targetId}
+                        onClick={() => void handleCompare()}
+                        className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
+                      >
+                        <GitCompare className="h-3.5 w-3.5" />
+                        <span>
                           {comparing
                             ? t("reports.comparing")
                             : t("reports.compareButton")}
-                        </button>
-                      </div>
+                        </span>
+                      </button>
                     </div>
-                  </Card>
 
-                  {comparison && (
-                    <div className="space-y-5">
-                      {/* Delta Summary */}
-                      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
-                        <DeltaCard
-                          label={t("reports.scoreDelta")}
-                          value={
-                            comparison.scoreDelta !== null
-                              ? `${comparison.scoreDelta > 0 ? "+" : ""}${comparison.scoreDelta}`
-                              : "—"
-                          }
-                          tone={
-                            comparison.scoreDelta === null ||
-                            comparison.scoreDelta === 0
-                              ? "text-[#E6EDF3]"
-                              : comparison.scoreDelta > 0
-                                ? "text-[#34D399]"
-                                : "text-[#F87171]"
-                          }
-                        />
-                        <DeltaCard
-                          label={t("reports.coverageDelta")}
-                          value={`${comparison.coverageDelta > 0 ? "+" : ""}${comparison.coverageDelta}%`}
-                          tone="text-[#60A5FA]"
-                        />
-                        <DeltaCard
-                          label={t("reports.newFindings")}
-                          value={String(comparison.newFindings.length)}
-                          tone={
-                            comparison.newFindings.length > 0
-                              ? "text-[#FBBF24]"
-                              : "text-[#E6EDF3]"
-                          }
-                        />
-                        <DeltaCard
-                          label={t("reports.resolvedFindings")}
-                          value={String(comparison.resolvedFindings.length)}
-                          tone={
-                            comparison.resolvedFindings.length > 0
-                              ? "text-[#34D399]"
-                              : "text-[#E6EDF3]"
-                          }
-                        />
-                        <DeltaCard
-                          label={t("reports.persistingFindings")}
-                          value={String(comparison.persistingFindings.length)}
-                          tone="text-[#94A3B8]"
-                        />
-                      </div>
+                    {comparison && (
+                      <div className="space-y-5">
+                        <div className="grid grid-cols-2 border border-[var(--byakko-border)] rounded-[5px] bg-[var(--byakko-bg)] overflow-hidden">
+                          <div className="border-r border-[var(--byakko-border)] px-4 py-3">
+                            <div className="text-[10.5px] uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                              {t("reports.scoreDelta")}
+                            </div>
+                            <div className="mt-1 font-mono text-lg font-semibold text-[var(--byakko-text-primary)]">
+                              {comparison.scoreDelta !== null
+                                ? `${comparison.scoreDelta > 0 ? "+" : ""}${comparison.scoreDelta}`
+                                : "—"}{" "}
+                              <span className="text-xs font-normal text-[var(--byakko-text-muted)]">
+                                ({comparison.baseScore ?? "—"} →{" "}
+                                {comparison.targetScore ?? "—"})
+                              </span>
+                            </div>
+                          </div>
+                          <div className="px-4 py-3">
+                            <div className="text-[10.5px] uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                              {t("reports.coverageDelta")}
+                            </div>
+                            <div className="mt-1 font-mono text-lg font-semibold text-[var(--byakko-text-primary)]">
+                              {comparison.coverageDelta > 0 ? "+" : ""}
+                              {comparison.coverageDelta}%{" "}
+                              <span className="text-xs font-normal text-[var(--byakko-text-muted)]">
+                                ({comparison.baseCoverage}% →{" "}
+                                {comparison.targetCoverage}%)
+                              </span>
+                            </div>
+                          </div>
+                        </div>
 
-                      {/* New Findings */}
-                      <div className="space-y-2.5">
-                        <h3 className="text-sm font-semibold text-[#E6EDF3]">
-                          {t("reports.newFindings")} (
-                          {comparison.newFindings.length})
-                        </h3>
-                        {comparison.newFindings.length === 0 ? (
-                          <Card className="p-4 text-xs text-[#94A3B8]">
-                            {t("reports.noNewFindings")}
-                          </Card>
-                        ) : (
-                          sortFindingsByPriority(comparison.newFindings).map(
-                            (f) => (
-                              <FindingCard
-                                key={f.id}
-                                finding={f}
-                                defaultExpanded={autoExpandEvidence}
-                              />
-                            ),
-                          )
-                        )}
-                      </div>
-
-                      {/* Resolved Findings */}
-                      <div className="space-y-2.5">
-                        <h3 className="text-sm font-semibold text-[#34D399]">
-                          {t("reports.resolvedFindings")} (
-                          {comparison.resolvedFindings.length})
-                        </h3>
-                        {comparison.resolvedFindings.length === 0 ? (
-                          <Card className="p-4 text-xs text-[#94A3B8]">
-                            {t("reports.noResolvedFindings")}
-                          </Card>
-                        ) : (
-                          sortFindingsByPriority(
-                            comparison.resolvedFindings,
-                          ).map((f) => (
-                            <FindingCard
-                              key={f.id}
-                              finding={f}
-                              defaultExpanded={autoExpandEvidence}
-                            />
-                          ))
-                        )}
-                      </div>
-
-                      {/* Persisting Findings (collapsible) */}
-                      {comparison.persistingFindings.length > 0 && (
                         <div className="space-y-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setShowPersisting((p) => !p)}
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#94A3B8] hover:text-[#E6EDF3] cursor-pointer"
-                          >
-                            {showPersisting ? (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronRight className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {showPersisting
-                                ? t("reports.hidePersisting")
-                                : t("reports.showPersisting")}{" "}
-                              ({comparison.persistingFindings.length})
-                            </span>
-                          </button>
-
-                          {showPersisting &&
-                            sortFindingsByPriority(
-                              comparison.persistingFindings,
-                            ).map((f) => (
+                          <h3 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--byakko-error)]">
+                            {t("reports.newFindings")} (
+                            {comparison.newFindings.length})
+                          </h3>
+                          {comparison.newFindings.length === 0 ? (
+                            <p className="text-xs text-[var(--byakko-text-muted)]">
+                              {t("reports.noNewFindings")}
+                            </p>
+                          ) : (
+                            comparison.newFindings.map((f) => (
                               <FindingCard
                                 key={f.id}
                                 finding={f}
                                 defaultExpanded={autoExpandEvidence}
-                                compact
                               />
-                            ))}
+                            ))
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
 
-          {/* TAB 3: EXPORT LOG */}
-          {tab === "exports" && (
-            <div className="space-y-3">
-              {exportsLog.length === 0 ? (
-                <EmptyState
-                  icon={<Download className="h-5 w-5" />}
-                  title={t("reports.emptyExportsTitle")}
-                  description={t("reports.emptyExportsDescription")}
-                />
-              ) : (
-                exportsLog.map((rec) => (
-                  <Card key={rec.id} className="p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            tone={rec.format === "html" ? "success" : "info"}
-                          >
-                            {rec.format.toUpperCase()}
-                          </Badge>
-                          <span className="text-xs text-[#E6EDF3]">
-                            {formatTimestamp(rec.exportedAt, locale)}
-                          </span>
-                          <span className="font-mono text-xs text-[#64748B]">
-                            {formatBytes(rec.sizeBytes)}
+                        <div className="space-y-2.5">
+                          <h3 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--byakko-success)]">
+                            {t("reports.resolvedFindings")} (
+                            {comparison.resolvedFindings.length})
+                          </h3>
+                          {comparison.resolvedFindings.length === 0 ? (
+                            <p className="text-xs text-[var(--byakko-text-muted)]">
+                              {t("reports.noResolvedFindings")}
+                            </p>
+                          ) : (
+                            comparison.resolvedFindings.map((f) => (
+                              <FindingCard
+                                key={f.id}
+                                finding={f}
+                                defaultExpanded={autoExpandEvidence}
+                              />
+                            ))
+                          )}
+                        </div>
+
+                        {comparison.persistingFindings.length > 0 && (
+                          <div className="border-t border-[var(--byakko-border)] pt-3">
+                            <button
+                              type="button"
+                              onClick={() => setShowPersisting((p) => !p)}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                            >
+                              {showPersisting ? (
+                                <ChevronDown className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                              <span>
+                                {showPersisting
+                                  ? t("reports.hidePersisting")
+                                  : t("reports.showPersisting")}{" "}
+                                ({comparison.persistingFindings.length})
+                              </span>
+                            </button>
+                            {showPersisting && (
+                              <div className="mt-3 space-y-2.5">
+                                {comparison.persistingFindings.map((f) => (
+                                  <FindingCard
+                                    key={f.id}
+                                    finding={f}
+                                    defaultExpanded={autoExpandEvidence}
+                                  />
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: EXPORTS LOG */}
+            {tab === "exports" && (
+              <div>
+                {exportsLog.length === 0 ? (
+                  <div className="p-6">
+                    <EmptyState
+                      icon={<Download className="h-5 w-5" />}
+                      title={t("reports.emptyExportsTitle")}
+                      description={t("reports.emptyExportsDescription")}
+                    />
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--byakko-border)]">
+                    {exportsLog.map((exp) => (
+                      <div
+                        key={exp.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Badge tone="info">{exp.format.toUpperCase()}</Badge>
+                          <span className="truncate font-mono text-[var(--byakko-text-primary)]">
+                            {exp.filePath}
                           </span>
                         </div>
-                        <div className="break-all font-mono text-[11px] text-[#94A3B8]">
-                          {rec.filePath}
+                        <div className="flex items-center gap-4 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                          <span>{formatBytes(exp.sizeBytes)}</span>
+                          <span>{formatTimestamp(exp.exportedAt, locale)}</span>
                         </div>
                       </div>
-                      <span className="font-mono text-[11px] text-[#64748B]">
-                        Audit: {rec.auditId.slice(0, 8)}
-                      </span>
-                    </div>
-                  </Card>
-                ))
-              )}
-            </div>
-          )}
-        </>
-      )}
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -734,33 +669,14 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+      className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-medium transition-colors cursor-pointer ${
         active
-          ? "bg-[#172333] text-[#E6EDF3] border border-[#2B3E54]"
-          : "text-[#94A3B8] border border-transparent hover:bg-[#121A24] hover:text-[#E6EDF3]"
+          ? "border-[var(--byakko-accent)] text-[var(--byakko-text-primary)] font-semibold"
+          : "border-transparent text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
       }`}
     >
       {icon}
       <span>{label}</span>
     </button>
-  );
-}
-
-function DeltaCard({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone: string;
-}) {
-  return (
-    <Card className="p-4">
-      <div className="text-[11px] font-medium text-[#94A3B8]">{label}</div>
-      <div className={`mt-2 text-2xl font-semibold tabular-nums ${tone}`}>
-        {value}
-      </div>
-    </Card>
   );
 }
