@@ -78,13 +78,13 @@ pub fn build_privileged_audit_plan() -> PrivilegedAuditPlan {
             },
         ];
 
-        return PrivilegedAuditPlan {
+        PrivilegedAuditPlan {
             pkexec_available: ps_path.is_some(),
             pkexec_path: ps_path,
             already_privileged: sys.is_privileged,
             elevation_method: "uac".to_string(),
             probes,
-        };
+        }
     }
 
     #[cfg(not(target_os = "windows"))]

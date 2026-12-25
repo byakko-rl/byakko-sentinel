@@ -47,11 +47,10 @@ impl PlatformProvider for UnsupportedPlatformProvider {
 
 /// Collects basic read-only host identification without executing external shells.
 pub fn detect_basic_system_info() -> SystemInfo {
-    let os_family = env::consts::OS.to_string();
-    let architecture = env::consts::ARCH.to_string();
-
     #[cfg(target_os = "linux")]
     {
+        let os_family = env::consts::OS.to_string();
+        let architecture = env::consts::ARCH.to_string();
         let (os_name, os_version, is_ubuntu_or_debian) = parse_linux_os_release();
         let kernel_version = fs::read_to_string("/proc/sys/kernel/osrelease")
             .map(|s| s.trim().to_string())
@@ -87,6 +86,8 @@ pub fn detect_basic_system_info() -> SystemInfo {
 
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
+        let os_family = env::consts::OS.to_string();
+        let architecture = env::consts::ARCH.to_string();
         SystemInfo {
             os_family,
             os_name: env::consts::OS.to_string(),
