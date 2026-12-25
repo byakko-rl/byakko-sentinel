@@ -8,6 +8,7 @@ pub mod windows;
 use crate::engine::traits::AuditCheck;
 use crate::engine::traits::PlatformProvider;
 use crate::models::SystemInfo;
+#[cfg(not(target_os = "windows"))]
 use std::env;
 #[cfg(target_os = "linux")]
 use std::fs;
