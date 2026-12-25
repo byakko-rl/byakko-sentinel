@@ -10,8 +10,18 @@ permissions:
   contents: write
 
 jobs:
-  publish-ubuntu:
-    runs-on: ubuntu-24.04
+  publish-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-24.04
+            bundles: deb
+          - platform: windows-latest
+            bundles: nsis
+
+    runs-on: ${{ matrix.platform }}
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,6 +36,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install Tauri 2 Ubuntu dependencies
+        if: matrix.platform == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -39,10 +50,15 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Run Rust test suite
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Run TypeScript & Vite build check
+        run: npx tsc --noEmit && npm run build
 
-      - name: Build signed Ubuntu release & upload to GitHub Releases
+      - name: Run Rust test suite & Clippy
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build signed release & upload to GitHub Releases
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -51,7 +67,8 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Byakko Sentinel v__VERSION__"
-          releaseBody: "Local-first desktop cybersecurity auditing application for Ubuntu Linux."
+          releaseBody: "Local-first desktop cybersecurity auditing application for Ubuntu Linux and Windows 10/11."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+          args: --bundles ${{ matrix.bundles }}

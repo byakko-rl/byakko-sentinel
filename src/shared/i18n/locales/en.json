@@ -280,12 +280,16 @@
   "privileged": {
     "modalTitle": "Elevated Read-Only Audit (Root)",
     "modalSubtitle": "Review every check and command before granting temporary read-only root access via Polkit (pkexec).",
+    "winModalTitle": "Elevated Read-Only Audit (Administrator)",
+    "winModalSubtitle": "Review every check and command before granting temporary read-only Administrator access via Windows UAC.",
     "safetyNote": "The desktop UI never runs as root. Clicking Run via pkexec opens the native Ubuntu password prompt, executes only the checked read-only probes, and terminates immediately.",
+    "winSafetyNote": "The desktop UI never stays elevated. Clicking Run via UAC opens the native Windows UAC prompt, executes only the checked read-only probes, and terminates immediately.",
     "selectProbesLabel": "Select privileged checks to include",
     "commandsPreviewLabel": "Equivalent terminal commands (editable for manual copy)",
     "resetCommands": "Reset edits",
-    "commandsSecurityNote": "You can freely edit and copy the commands above to run manually in your terminal. The pkexec button always executes only the built-in read-only probes for the selected modules above—arbitrary text is never passed to a shell.",
+    "commandsSecurityNote": "You can freely edit and copy the commands above to run manually in your terminal. The elevated button always executes only the built-in read-only probes for the selected modules above—arbitrary text is never passed to a shell.",
     "runViaPkexec": "Run via pkexec (asks for password)",
+    "runViaUac": "Run via UAC (Administrator)",
     "runningElevated": "Waiting for authentication & auditing...",
     "cancelledNotice": "Administrator authentication was cancelled. No elevated checks were executed.",
     "pkexecMissing": "pkexec was not found on this system. Copy the commands above to run them manually in your terminal.",
@@ -296,6 +300,13 @@
       "permissions": "Inspect `/etc/sudoers` and `/etc/sudoers.d/` for `NOPASSWD` rules.",
       "security_config": "Inspect loaded AppArmor enforce/complain profile statistics (`aa-status`).",
       "ssh": "Read protected SSH daemon config and effective directives (`sshd -T`)."
+    },
+    "winReasons": {
+      "firewall": "Inspect Windows Defender Firewall profile enforcement (`Get-NetFirewallProfile`).",
+      "network": "Enumerate all listening TCP/UDP sockets and owning PIDs (`netstat -ano`).",
+      "permissions": "Inspect local Administrators group membership and UAC policy (`Get-LocalGroupMember`).",
+      "security_config": "Verify BitLocker / Device Encryption status (`manage-bde -status`) and Windows Defender posture.",
+      "ssh": "Read protected Windows OpenSSH Server configuration (`%ProgramData%\\ssh\\sshd_config`)."
     }
   }
 }

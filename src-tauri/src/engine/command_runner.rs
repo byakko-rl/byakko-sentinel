@@ -11,6 +11,7 @@ const MAX_OUTPUT_BYTES: usize = 1024 * 1024; // 1 MiB cap per stream
 /// Never executes a shell (`sh -c`) and never resolves from untrusted user PATH.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllowedBinary {
+    // Linux system binaries
     Systemctl,
     Ss,
     AptCheck,
@@ -27,6 +28,19 @@ pub enum AllowedBinary {
     Pkexec,
     Snap,
     Flatpak,
+    // Windows system binaries (resolved strictly under %SystemRoot%\System32)
+    WinNetsh,
+    WinNetstat,
+    WinReg,
+    WinSc,
+    WinPowerShell,
+    WinNet,
+    WinManageBde,
+    WinTasklist,
+    WinSchtasks,
+    WinSshd,
+    WinWhoami,
+    WinIcacls,
 }
 
 impl AllowedBinary {
@@ -48,10 +62,46 @@ impl AllowedBinary {
             AllowedBinary::Pkexec => &["/usr/bin/pkexec"],
             AllowedBinary::Snap => &["/usr/bin/snap"],
             AllowedBinary::Flatpak => &["/usr/bin/flatpak"],
+            AllowedBinary::WinNetsh
+            | AllowedBinary::WinNetstat
+            | AllowedBinary::WinReg
+            | AllowedBinary::WinSc
+            | AllowedBinary::WinPowerShell
+            | AllowedBinary::WinNet
+            | AllowedBinary::WinManageBde
+            | AllowedBinary::WinTasklist
+            | AllowedBinary::WinSchtasks
+            | AllowedBinary::WinSshd
+            | AllowedBinary::WinWhoami
+            | AllowedBinary::WinIcacls => &[],
+        }
+    }
+
+    fn windows_relative_path(self) -> Option<&'static str> {
+        match self {
+            AllowedBinary::WinNetsh => Some(r"System32\netsh.exe"),
+            AllowedBinary::WinNetstat => Some(r"System32\netstat.exe"),
+            AllowedBinary::WinReg => Some(r"System32\reg.exe"),
+            AllowedBinary::WinSc => Some(r"System32\sc.exe"),
+            AllowedBinary::WinPowerShell => Some(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            AllowedBinary::WinNet => Some(r"System32\net.exe"),
+            AllowedBinary::WinManageBde => Some(r"System32\manage-bde.exe"),
+            AllowedBinary::WinTasklist => Some(r"System32\tasklist.exe"),
+            AllowedBinary::WinSchtasks => Some(r"System32\schtasks.exe"),
+            AllowedBinary::WinSshd => Some(r"System32\OpenSSH\sshd.exe"),
+            AllowedBinary::WinWhoami => Some(r"System32\whoami.exe"),
+            AllowedBinary::WinIcacls => Some(r"System32\icacls.exe"),
+            _ => None,
         }
     }
 
     pub fn resolve(self) -> Option<PathBuf> {
+        if let Some(rel) = self.windows_relative_path() {
+            let root = windows_system_root()?;
+            let candidate = root.join(rel);
+            return candidate.is_file().then_some(candidate);
+        }
+
         self.candidate_paths()
             .iter()
             .map(Path::new)
@@ -61,6 +111,25 @@ impl AllowedBinary {
 
     pub fn is_available(self) -> bool {
         self.resolve().is_some()
+    }
+}
+
+fn windows_system_root() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        let root = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("WINDIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        if root.is_absolute() && root.is_dir() {
+            Some(root)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
     }
 }
 
@@ -111,13 +180,12 @@ pub fn run_readonly_command_with_timeout(
 
     let mut cmd = Command::new(&path);
     cmd.args(args)
-        .env_clear()
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
-        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    configure_sanitized_env(&mut cmd);
+    configure_no_window(&mut cmd);
 
     let mut child = cmd.spawn()?;
 
@@ -145,6 +213,185 @@ pub fn run_readonly_command_with_timeout(
                     break;
                 }
                 thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    let (stdout_bytes, stdout_trunc) = stdout_handle
+        .join()
+        .unwrap_or_else(|_| (Vec::new(), false));
+    let (stderr_bytes, stderr_trunc) = stderr_handle
+        .join()
+        .unwrap_or_else(|_| (Vec::new(), false));
+
+    Ok(CommandOutput {
+        exit_code,
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        timed_out,
+        truncated: stdout_trunc || stderr_trunc,
+    })
+}
+
+fn configure_sanitized_env(cmd: &mut Command) {
+    cmd.env_clear();
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        cmd.env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin");
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let root = windows_system_root()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| r"C:\Windows".to_string());
+        let safe_path = format!(
+            r"{root}\System32;{root};{root}\System32\Wbem;{root}\System32\WindowsPowerShell\v1.0"
+        );
+        cmd.env("PATH", safe_path);
+
+        for var in [
+            "SystemRoot",
+            "WINDIR",
+            "SystemDrive",
+            "COMSPEC",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "ProgramData",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "PSModulePath",
+            "COMPUTERNAME",
+            "USERNAME",
+            "USERDOMAIN",
+        ] {
+            if let Ok(val) = std::env::var(var) {
+                cmd.env(var, val);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn configure_no_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_no_window(_cmd: &mut Command) {}
+
+/// Helper to run a read-only PowerShell script snippet with `-NoProfile -NonInteractive -ExecutionPolicy Bypass`
+/// and UTF-8 output encoding forced so stdout is always clean UTF-8 regardless of Windows system locale.
+pub fn run_readonly_powershell(
+    script: &str,
+    timeout: Duration,
+) -> Result<CommandOutput, CommandRunError> {
+    let wrapped = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $ProgressPreference = 'SilentlyContinue'; {script}"
+    );
+    run_readonly_command_with_timeout(
+        AllowedBinary::WinPowerShell,
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &wrapped,
+        ],
+        timeout,
+    )
+}
+
+/// Runs our own compiled binary in strictly read-only `--privileged-probe-file` mode via Windows UAC (`RunAs`).
+/// Passes paths through environment variables to the local launcher script to prevent argument injection.
+#[cfg(target_os = "windows")]
+pub fn run_self_windows_elevated_probe(
+    exe_path: &Path,
+    modules_csv: &str,
+    output_path: &Path,
+    timeout: Duration,
+) -> Result<CommandOutput, CommandRunError> {
+    if modules_csv.is_empty()
+        || !modules_csv
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '_' || c == ',')
+    {
+        return Err(CommandRunError::InvalidArgument);
+    }
+
+    let ps_path = AllowedBinary::WinPowerShell
+        .resolve()
+        .ok_or(CommandRunError::BinaryNotFound)?;
+
+    let script = concat!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+        "try { ",
+        "$p = Start-Process -FilePath $env:BYAKKO_PROBE_EXE ",
+        "-ArgumentList @('--privileged-probe-file', $env:BYAKKO_PROBE_MODULES, $env:BYAKKO_PROBE_OUT) ",
+        "-Verb RunAs -Wait -WindowStyle Hidden -PassThru -ErrorAction Stop; ",
+        "exit $p.ExitCode ",
+        "} catch [System.ComponentModel.Win32Exception] { ",
+        "if ($_.Exception.NativeErrorCode -eq 1223) { [Console]::Error.WriteLine('UAC_CANCELLED'); exit 1223 } ",
+        "[Console]::Error.WriteLine($_.Exception.Message); exit 1 ",
+        "} catch { ",
+        "[Console]::Error.WriteLine($_.Exception.Message); exit 1 ",
+        "}"
+    );
+
+    let mut cmd = Command::new(&ps_path);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        script,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    configure_sanitized_env(&mut cmd);
+    configure_no_window(&mut cmd);
+    cmd.env("BYAKKO_PROBE_EXE", exe_path)
+        .env("BYAKKO_PROBE_MODULES", modules_csv)
+        .env("BYAKKO_PROBE_OUT", output_path);
+
+    let mut child = cmd.spawn()?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_handle = thread::spawn(move || read_capped(stdout_pipe, MAX_OUTPUT_BYTES));
+    let stderr_handle = thread::spawn(move || read_capped(stderr_pipe, MAX_OUTPUT_BYTES));
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let mut exit_code = None;
+
+    loop {
+        match child.try_wait()? {
+            Some(status) => {
+                exit_code = status.code();
+                break;
+            }
+            None => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
             }
         }
     }

@@ -11,7 +11,10 @@ use uuid::Uuid;
 #[cfg(target_os = "linux")]
 use crate::engine::command_runner::run_self_privileged_probe;
 
-const PKEXEC_TIMEOUT: Duration = Duration::from_secs(90);
+#[cfg(target_os = "windows")]
+use crate::engine::command_runner::run_self_windows_elevated_probe;
+
+const ELEVATION_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,54 +31,109 @@ pub struct PrivilegedAuditPlan {
     pub pkexec_available: bool,
     pub pkexec_path: Option<String>,
     pub already_privileged: bool,
+    pub elevation_method: String,
     pub probes: Vec<PrivilegedProbeSpec>,
 }
 
 pub fn build_privileged_audit_plan() -> PrivilegedAuditPlan {
     let sys = detect_basic_system_info();
-    let pkexec_path = AllowedBinary::Pkexec
-        .resolve()
-        .map(|p| p.display().to_string());
-    let ssh_installed = AllowedBinary::Sshd.is_available();
 
-    let probes = vec![
-        PrivilegedProbeSpec {
-            module: ModuleId::Firewall,
-            default_selected: true,
-            shell_preview: "sudo ufw status verbose".to_string(),
-            reason_key: "privileged.reasons.firewall".to_string(),
-        },
-        PrivilegedProbeSpec {
-            module: ModuleId::Network,
-            default_selected: true,
-            shell_preview: "sudo ss -tulnp".to_string(),
-            reason_key: "privileged.reasons.network".to_string(),
-        },
-        PrivilegedProbeSpec {
-            module: ModuleId::Permissions,
-            default_selected: true,
-            shell_preview: "sudo grep -rn \"NOPASSWD\" /etc/sudoers /etc/sudoers.d/ 2>/dev/null || echo \"No NOPASSWD rules\"".to_string(),
-            reason_key: "privileged.reasons.permissions".to_string(),
-        },
-        PrivilegedProbeSpec {
-            module: ModuleId::SecurityConfig,
-            default_selected: true,
-            shell_preview: "sudo aa-status".to_string(),
-            reason_key: "privileged.reasons.security_config".to_string(),
-        },
-        PrivilegedProbeSpec {
-            module: ModuleId::Ssh,
-            default_selected: ssh_installed,
-            shell_preview: "sudo sshd -T 2>/dev/null | grep -E \"^(permitrootlogin|passwordauthentication|permitemptypasswords|x11forwarding) \"".to_string(),
-            reason_key: "privileged.reasons.ssh".to_string(),
-        },
-    ];
+    #[cfg(target_os = "windows")]
+    {
+        let ps_path = AllowedBinary::WinPowerShell
+            .resolve()
+            .map(|p| p.display().to_string());
+        let ssh_installed = AllowedBinary::WinSshd.is_available();
 
-    PrivilegedAuditPlan {
-        pkexec_available: pkexec_path.is_some(),
-        pkexec_path,
-        already_privileged: sys.is_privileged,
-        probes,
+        let probes = vec![
+            PrivilegedProbeSpec {
+                module: ModuleId::SecurityConfig,
+                default_selected: true,
+                shell_preview: "manage-bde -status".to_string(),
+                reason_key: "privileged.winReasons.security_config".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Firewall,
+                default_selected: true,
+                shell_preview: "Get-NetFirewallProfile | Format-Table Name,Enabled,DefaultInboundAction".to_string(),
+                reason_key: "privileged.winReasons.firewall".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Network,
+                default_selected: true,
+                shell_preview: "netstat -ano".to_string(),
+                reason_key: "privileged.winReasons.network".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Permissions,
+                default_selected: true,
+                shell_preview: "Get-LocalGroupMember -SID S-1-5-32-544".to_string(),
+                reason_key: "privileged.winReasons.permissions".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Ssh,
+                default_selected: ssh_installed,
+                shell_preview: "Get-Content \"$env:ProgramData\\ssh\\sshd_config\"".to_string(),
+                reason_key: "privileged.winReasons.ssh".to_string(),
+            },
+        ];
+
+        return PrivilegedAuditPlan {
+            pkexec_available: ps_path.is_some(),
+            pkexec_path: ps_path,
+            already_privileged: sys.is_privileged,
+            elevation_method: "uac".to_string(),
+            probes,
+        };
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let pkexec_path = AllowedBinary::Pkexec
+            .resolve()
+            .map(|p| p.display().to_string());
+        let ssh_installed = AllowedBinary::Sshd.is_available();
+
+        let probes = vec![
+            PrivilegedProbeSpec {
+                module: ModuleId::Firewall,
+                default_selected: true,
+                shell_preview: "sudo ufw status verbose".to_string(),
+                reason_key: "privileged.reasons.firewall".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Network,
+                default_selected: true,
+                shell_preview: "sudo ss -tulnp".to_string(),
+                reason_key: "privileged.reasons.network".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Permissions,
+                default_selected: true,
+                shell_preview: "sudo grep -rn \"NOPASSWD\" /etc/sudoers /etc/sudoers.d/ 2>/dev/null || echo \"No NOPASSWD rules\"".to_string(),
+                reason_key: "privileged.reasons.permissions".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::SecurityConfig,
+                default_selected: true,
+                shell_preview: "sudo aa-status".to_string(),
+                reason_key: "privileged.reasons.security_config".to_string(),
+            },
+            PrivilegedProbeSpec {
+                module: ModuleId::Ssh,
+                default_selected: ssh_installed,
+                shell_preview: "sudo sshd -T 2>/dev/null | grep -E \"^(permitrootlogin|passwordauthentication|permitemptypasswords|x11forwarding) \"".to_string(),
+                reason_key: "privileged.reasons.ssh".to_string(),
+            },
+        ];
+
+        PrivilegedAuditPlan {
+            pkexec_available: pkexec_path.is_some(),
+            pkexec_path,
+            already_privileged: sys.is_privileged,
+            elevation_method: "pkexec".to_string(),
+            probes,
+        }
     }
 }
 
@@ -182,7 +240,7 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
         {
             let exe = std::env::current_exe().and_then(std::fs::canonicalize)?;
             let csv = csv_parts.join(",");
-            let out = run_self_privileged_probe(&exe, &csv, PKEXEC_TIMEOUT)
+            let out = run_self_privileged_probe(&exe, &csv, ELEVATION_TIMEOUT)
                 .map_err(|e| AppError::Internal(format!("pkexec execution failed: {e}")))?;
 
             if out.timed_out {
@@ -215,10 +273,60 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
             })?
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        {
+            let exe = std::env::current_exe()?;
+            let csv = csv_parts.join(",");
+            let temp_file = std::env::temp_dir().join(format!(
+                "byakko-sentinel-probe-{}.json",
+                Uuid::new_v4()
+            ));
+            let out = run_self_windows_elevated_probe(&exe, &csv, &temp_file, ELEVATION_TIMEOUT)
+                .map_err(|e| AppError::Internal(format!("UAC elevation failed: {e}")))?;
+
+            if out.timed_out {
+                let _ = std::fs::remove_file(&temp_file);
+                return Err(AppError::Internal(
+                    "Privileged audit timed out waiting for UAC approval or completion"
+                        .to_string(),
+                ));
+            }
+
+            if out.exit_code == Some(1223) || out.stderr.contains("UAC_CANCELLED") {
+                let _ = std::fs::remove_file(&temp_file);
+                return Err(AppError::Cancelled(
+                    "Administrator authentication was cancelled".to_string(),
+                ));
+            }
+
+            if !out.success() {
+                let _ = std::fs::remove_file(&temp_file);
+                let err_detail = out.stderr.trim();
+                return Err(AppError::Internal(format!(
+                    "Privileged probe exited with status {:?}: {}",
+                    out.exit_code,
+                    if err_detail.is_empty() {
+                        "unknown error"
+                    } else {
+                        err_detail
+                    }
+                )));
+            }
+
+            let raw_json = std::fs::read_to_string(&temp_file).map_err(|e| {
+                AppError::Internal(format!("Failed to read privileged probe output file: {e}"))
+            })?;
+            let _ = std::fs::remove_file(&temp_file);
+
+            serde_json::from_str::<Vec<ModuleResult>>(raw_json.trim()).map_err(|e| {
+                AppError::Internal(format!("Failed to parse privileged probe output: {e}"))
+            })?
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             return Err(AppError::Validation(
-                "One-shot pkexec elevation is currently supported on Linux only".to_string(),
+                "One-shot elevation is currently supported on Linux and Windows only".to_string(),
             ));
         }
     };

@@ -1,31 +1,40 @@
 #[cfg(target_os = "linux")]
 pub mod linux;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "windows", test))]
+pub mod windows;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 use crate::engine::traits::AuditCheck;
 use crate::engine::traits::PlatformProvider;
 use crate::models::SystemInfo;
 use std::env;
+#[cfg(target_os = "linux")]
 use std::fs;
 
 /// Returns the active platform provider for the current operating system.
-/// Future platforms (other Linux distros, Windows, Android) plug in here sequentially.
+/// Supports Ubuntu/Debian Linux and Windows 10/11; future platforms plug in here sequentially.
 pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
     #[cfg(target_os = "linux")]
     {
         Box::new(linux::LinuxPlatformProvider)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsPlatformProvider)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         Box::new(UnsupportedPlatformProvider)
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 struct UnsupportedPlatformProvider;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 impl PlatformProvider for UnsupportedPlatformProvider {
     fn detect_system_info(&self) -> SystemInfo {
         detect_basic_system_info()
@@ -71,7 +80,12 @@ pub fn detect_basic_system_info() -> SystemInfo {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::detect_windows_system_info()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         SystemInfo {
             os_family,

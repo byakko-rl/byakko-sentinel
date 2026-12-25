@@ -15,5 +15,21 @@ fn main() {
         }
     }
 
+    if args.len() == 4 && args[1] == "--privileged-probe-file" {
+        match byakko_sentinel_lib::engine::privileged::run_privileged_probe_cli(&args[2]) {
+            Ok(json_output) => {
+                if let Err(err) = std::fs::write(&args[3], json_output) {
+                    eprintln!("Failed to write privileged probe output: {err}");
+                    std::process::exit(1);
+                }
+                std::process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     byakko_sentinel_lib::run();
 }

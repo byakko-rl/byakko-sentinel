@@ -1,6 +1,6 @@
 # Byakko Sentinel — Project Context & Engineering Handover
 
-> Quick-start context file for new agent sessions. Current release: **v0.4.0** (Ubuntu Linux desktop).
+> Quick-start context file for new agent sessions. Current release: **v0.5.0** (Ubuntu Linux & Windows 10/11 desktop).
 
 ## 1. User Preferences & Communication Rules
 - **Always communicate with the user in Russian.**

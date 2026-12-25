@@ -752,6 +752,496 @@ export function localizeFinding(
       };
     }
 
+    // === WINDOWS 10/11 AUDIT RULES ===
+    case "WIN_FIREWALL_ALL_PROFILES_ACTIVE":
+      return {
+        title: "Брандмауэр Защитника Windows активен для всех профилей (Domain, Private, Public)",
+        description:
+          "Все сетевые профили Брандмауэра Windows включены и блокируют нежелательные входящие подключения по умолчанию.",
+        potentialImpact:
+          "Входящий сетевой трафик фильтруется согласно активным правилам Брандмауэра Windows.",
+        recommendedAction:
+          "Периодически проверяйте пользовательские разрешающие правила в Брандмауэре Защитника Windows (`wf.msc`).",
+      };
+
+    case "WIN_FIREWALL_PROFILE_DISABLED": {
+      const profiles = strArrayParam(p, "profiles").join(", ");
+      const vpns = strArrayParam(p, "vpnAdapters");
+      const vpnNote =
+        vpns.length > 0
+          ? ` ПРИМЕЧАНИЕ ДЛЯ VPN: обнаружены активные VPN-адаптеры (${vpns.join(", ")}); убедитесь, что ваш VPN-клиент разрешён в правилах брандмауэра.`
+          : "";
+      return {
+        title: `Брандмауэр Защитника Windows отключён для профилей: ${profiles}`,
+        description:
+          "Один или несколько сетевых профилей Брандмауэра Windows сейчас выключены.",
+        potentialImpact:
+          "Службы, слушающие нелокальные интерфейсы, напрямую доступны из сети на отключённых профилях.",
+        recommendedAction: `Включите Брандмауэр Windows для всех профилей в «Безопасности Windows» или в PowerShell от администратора: \`Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True\`.${vpnNote}`,
+      };
+    }
+
+    case "WIN_FIREWALL_DEFAULT_INBOUND_ALLOW": {
+      const profiles = strArrayParam(p, "profiles").join(", ");
+      return {
+        title: `В Брандмауэре Windows разрешены входящие подключения по умолчанию: ${profiles}`,
+        description:
+          "Брандмауэр Windows включён, но политика по умолчанию пропускает все входящие соединения, если они не заблокированы явно.",
+        potentialImpact:
+          "Незапрошенные входящие сетевые подключения разрешены по умолчанию.",
+        recommendedAction:
+          "Установите блокировку входящих подключений по умолчанию: `Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultInboundAction Block`.",
+      };
+    }
+
+    case "WIN_FIREWALL_STATUS_UNAVAILABLE":
+      return {
+        title: "Не удалось определить состояние Брандмауэра Windows",
+        description:
+          "Ни `Get-NetFirewallProfile`, ни ключи реестра `FirewallPolicy` не вернули читаемого состояния профилей.",
+        potentialImpact:
+          "Состояние защиты входящего трафика не подтверждено.",
+        recommendedAction:
+          "Проверьте состояние брандмауэра вручную командой `Get-NetFirewallProfile` или в «Безопасности Windows».",
+      };
+
+    case "WIN_UPDATES_SERVICE_DISABLED":
+      return {
+        title: "Служба Центра обновления Windows (wuauserv) отключена",
+        description:
+          "Тип запуска службы `wuauserv` установлен в «Отключена» (`Start=4`), что блокирует загрузку и установку обновлений безопасности.",
+        potentialImpact:
+          "Критические уязвимости ОС и ядра остаются неисправленными.",
+        recommendedAction:
+          "Включите службу обновлений (`Set-Service -Name wuauserv -StartupType Manual`) и проверьте обновления в «Параметры -> Центр обновления Windows».",
+      };
+
+    case "WIN_UPDATES_AUTO_DISABLED_BY_POLICY":
+      return {
+        title: "Автоматические обновления Windows отключены групповой политикой",
+        description:
+          "Параметр реестра `NoAutoUpdate` установлен в `1`, что отключает автоматическую загрузку и установку обновлений.",
+        potentialImpact:
+          "Исправления безопасности не будут устанавливаться до ручной проверки.",
+        recommendedAction:
+          "Проверьте политики Центра обновления Windows (`gpedit.msc`) или удалите параметр `NoAutoUpdate`.",
+      };
+
+    case "WIN_UPDATES_REBOOT_PENDING":
+      return {
+        title: "Требуется перезагрузка для завершения установки обновлений Windows",
+        description:
+          "Центр обновления Windows или служба компонентов сообщают об ожидающей перезагрузке.",
+        potentialImpact:
+          "Подготовленные обновления безопасности не вступают в силу в полной мере до перезапуска ПК.",
+        recommendedAction:
+          "Сохраните работу и перезагрузите Windows для завершения установки обновлений.",
+      };
+
+    case "WIN_UPDATES_STALE": {
+      const kb = strParam(p, "kbId", "HotFix");
+      const days = numParam(p, "ageDays");
+      return {
+        title: `Последнее обновление безопасности Windows (${kb}) установлено ${days} дн. назад`,
+        description:
+          "За последние 45 дней в системе не зафиксировано новых накопительных обновлений или исправлений безопасности.",
+        potentialImpact:
+          "В системе могут отсутствовать ежемесячные исправления безопасности (Patch Tuesday).",
+        recommendedAction:
+          "Откройте «Параметры -> Центр обновления Windows» и проверьте наличие накопительных обновлений.",
+      };
+    }
+
+    case "WIN_UPDATES_HEALTHY": {
+      const kb = strParam(p, "kbId", "");
+      const days = numParam(p, "ageDays");
+      return {
+        title:
+          kb && kb !== "unknown"
+            ? `Центр обновления Windows активен, последнее обновление ${kb} (${days} дн. назад)`
+            : "Служба Центра обновления Windows активна",
+        description:
+          "Служба обновлений включена, ожидающих перезагрузок и блокирующих политик не обнаружено.",
+        potentialImpact: "Механизм обновлений ОС работает штатно.",
+        recommendedAction: "Продолжайте регулярно устанавливать обновления безопасности Windows.",
+      };
+    }
+
+    case "WIN_UPDATES_STATUS_UNAVAILABLE":
+      return {
+        title: "Не удалось проверить состояние Центра обновления Windows",
+        description:
+          "Запросы к реестру и PowerShell `Get-HotFix` не вернули полных данных об обновлениях.",
+        potentialImpact: "Уровень актуальности обновлений ОС не подтверждён.",
+        recommendedAction:
+          "Проверьте статус обновлений вручную в «Параметры -> Центр обновления Windows».",
+      };
+
+    case "WIN_RDP_ENABLED_NO_NLA":
+      return {
+        title: "Удалённый рабочий стол (RDP) включён без проверки подлинности на уровне сети (NLA)",
+        description:
+          "Подключения по RDP разрешены (`fDenyTSConnections=0`), при этом Network Level Authentication отключена (`UserAuthentication=0`).",
+        potentialImpact:
+          "Доступ к экрану входа RDP до аутентификации резко повышает риск перебора паролей и эксплуатации уязвимостей протокола.",
+        recommendedAction:
+          "Включите NLA в «Свойства системы -> Удалённый доступ» или отключите RDP, если он не используется.",
+      };
+
+    case "WIN_RDP_ENABLED_WITH_NLA":
+      return {
+        title: "Удалённый рабочий стол (RDP) включён (с защитой NLA)",
+        description:
+          "На этом ПК включён удалённый рабочий стол с обязательной проверкой подлинности на уровне сети (NLA).",
+        potentialImpact:
+          "Порт TCP 3389 расширяет поверхность атаки при доступности из недоверенных сетей.",
+        recommendedAction:
+          "Отключите RDP, если он не нужен, либо ограничьте доступ к порту 3389 правилами брандмауэра или VPN.",
+      };
+
+    case "WIN_RDP_DISABLED":
+      return {
+        title: "Удалённый рабочий стол (RDP) отключён",
+        description:
+          "Входящие подключения к удалённому рабочему столу запрещены (`fDenyTSConnections=1`).",
+        potentialImpact: "Поверхность атаки через протокол RDP отсутствует.",
+        recommendedAction: "Действий не требуется, если RDP вам не нужен.",
+      };
+
+    case "WIN_SSH_NOT_INSTALLED":
+      return {
+        title: "Сервер OpenSSH не установлен в Windows",
+        description:
+          "Не обнаружены бинарник `sshd.exe`, служба `sshd` и файл `%ProgramData%\\ssh\\sshd_config`.",
+        potentialImpact: "Поверхность атаки через сервер OpenSSH отсутствует.",
+        recommendedAction: "Действий не требуется, если SSH-сервер не нужен.",
+      };
+
+    case "WIN_SSH_PERMIT_EMPTY_PASSWORDS":
+      return {
+        title: "OpenSSH Server в Windows разрешает вход с пустыми паролями",
+        description: "В `sshd_config` задана директива `PermitEmptyPasswords yes`.",
+        potentialImpact:
+          "Учётные записи без пароля могут быть доступны удалённо по SSH.",
+        recommendedAction:
+          "Немедленно задайте `PermitEmptyPasswords no` в `%ProgramData%\\ssh\\sshd_config` и перезапустите службу `sshd`.",
+      };
+
+    case "WIN_SSH_PASSWORD_AUTH_ENABLED":
+      return {
+        title: "В OpenSSH Server на Windows включена аутентификация по паролю",
+        description:
+          "Параметр `PasswordAuthentication` разрешает вход по паролю в `sshd_config`.",
+        potentialImpact:
+          "Если порт TCP 22 доступен по сети, учётные записи подвержены перебору паролей.",
+        recommendedAction:
+          "Настройте вход по SSH-ключам и задайте `PasswordAuthentication no` в `%ProgramData%\\ssh\\sshd_config`.",
+      };
+
+    case "WIN_SSH_PASSWORD_AUTH_DISABLED":
+      return {
+        title: "Аутентификация по паролю в OpenSSH Server на Windows отключена",
+        description: "В `sshd_config` явно задано `PasswordAuthentication no`.",
+        potentialImpact: "Исключает атаки перебора паролей против OpenSSH Server.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "WIN_NETWORK_SMBV1_ENABLED":
+      return {
+        title: "Включён устаревший протокол SMBv1",
+        description:
+          "Параметры реестра указывают, что устаревший протокол SMBv1 (`SMB1` / драйвер `mrxsmb10`) активен.",
+        potentialImpact:
+          "SMBv1 не поддерживает современное шифрование и является основным вектором распространения программ-вымогателей (класса EternalBlue).",
+        recommendedAction:
+          "Отключите SMBv1 в PowerShell от администратора: `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol`.",
+      };
+
+    case "WIN_STARTUP_UNUSUAL_PATH": {
+      const count = numParam(p, "count");
+      return {
+        title: `Записи автозагрузки Windows с временными или нетипичными путями (${count})`,
+        description:
+          "Одна или несколько записей автозагрузки запускают файлы из каталогов `Temp`/`Users\\Public` или используют закодированные команды PowerShell. Это не доказывает вредоносность, но требует ручной проверки.",
+        potentialImpact:
+          "Элементы автозагрузки из временных папок могут указывать на нежелательное ПО или механизмы закрепления.",
+        recommendedAction:
+          "Проверьте указанные записи в «Диспетчер задач -> Автозагрузка» или Sysinternals Autoruns и удалите неизвестные.",
+      };
+    }
+
+    case "WIN_STARTUP_HIGH_COUNT": {
+      const count = numParam(p, "count");
+      return {
+        title: `Большое количество записей автозагрузки Windows (${count})`,
+        description:
+          "При входе в Windows автоматически запускается значительное число программ.",
+        potentialImpact:
+          "Увеличивает фоновую поверхность атаки и затрудняет выявление неожиданных программ в автозагрузке.",
+        recommendedAction:
+          "Проверьте «Диспетчер задач -> Автозагрузка» и отключите ненужные приложения.",
+      };
+    }
+
+    case "WIN_STARTUP_INVENTORY": {
+      const count = numParam(p, "count");
+      return {
+        title: `Проинвентаризировано записей автозагрузки Windows: ${count}`,
+        description:
+          "Выполнена инвентаризация веток реестра `HKCU`/`HKLM\\...\\Run` и папок автозагрузки (`Startup`).",
+        potentialImpact:
+          "Обеспечивает прозрачный обзор программ, запускаемых при входе в Windows.",
+        recommendedAction:
+          "Периодически пересматривайте список автозагрузки и отключайте неиспользуемое ПО.",
+      };
+    }
+
+    case "WIN_PERMISSIONS_UAC_DISABLED":
+      return {
+        title: "Контроль учётных записей (UAC) отключён",
+        description:
+          "Параметр реестра `EnableLUA` установлен в `0`, что полностью отключает разделение привилегий UAC в Windows.",
+        potentialImpact:
+          "Приложения, запускаемые под учётной записью администратора, незаметно получают полные права без запроса подтверждения.",
+        recommendedAction:
+          "Включите UAC в «Панель управления -> Изменение параметров контроля учётных записей» (или задайте `EnableLUA=1` и перезагрузите ПК).",
+      };
+
+    case "WIN_PERMISSIONS_UAC_NO_PROMPT":
+      return {
+        title: "UAC настроен на повышение прав администратора без уведомления",
+        description:
+          "Параметр `ConsentPromptBehaviorAdmin` равен `0` («Никогда не уведомлять»), что разрешает тихое повышение привилегий.",
+        potentialImpact:
+          "Фоновые процессы и программы могут получать права администратора без диалогового окна UAC.",
+        recommendedAction:
+          "Поднимите ползунок UAC минимум до стандартного уровня («Уведомлять только при попытках программ внести изменения», `ConsentPromptBehaviorAdmin=5`).",
+      };
+
+    case "WIN_PERMISSIONS_UAC_ENABLED":
+      return {
+        title: "Контроль учётных записей (UAC) включён с запросом подтверждения",
+        description:
+          "Разделение привилегий UAC (`EnableLUA=1`) и интерактивные запросы подтверждения активны.",
+        potentialImpact:
+          "Получение прав администратора требует явного подтверждения пользователя.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "WIN_PERMISSIONS_GUEST_ENABLED":
+      return {
+        title: "Встроенная учётная запись «Гость» (Guest) включена",
+        description:
+          "Локальная учётная запись Guest (SID `*-501`) активна в системе.",
+        potentialImpact:
+          "Допускает вход в систему под недоверенной гостевой учётной записью.",
+        recommendedAction:
+          "Отключите учётную запись Гость в PowerShell от администратора: `Disable-LocalUser -Name Guest`.",
+      };
+
+    case "WIN_PERMISSIONS_MANY_ADMINS": {
+      const users = strArrayParam(p, "users");
+      return {
+        title: `В локальной группе «Администраторы» состоит ${users.length} учётных записей`,
+        description:
+          "Несколько учётных записей обладают полными правами локального администратора на этом компьютере.",
+        potentialImpact:
+          "Компрометация любой из этих учётных записей даёт злоумышленнику полный контроль над Windows.",
+        recommendedAction:
+          "Проверьте состав локальной группы Администраторы и переведите ненужные учётные записи в обычные пользователи.",
+      };
+    }
+
+    case "WIN_PERMISSIONS_ADMINS_INVENTORY": {
+      const users = strArrayParam(p, "users");
+      return {
+        title: `Участники локальной группы Администраторы: ${users.length > 0 ? users.join(", ") : "нет"}`,
+        description:
+          "Проверен состав локальной группы Администраторы (`S-1-5-32-544`).",
+        potentialImpact: "Круг учётных записей с правами администратора ограничен.",
+        recommendedAction:
+          "Оставляйте в группе Администраторы только необходимые учётные записи.",
+      };
+    }
+
+    case "WIN_SEC_DEFENDER_DISABLED":
+      return {
+        title: "Защита в реальном времени Microsoft Defender отключена",
+        description:
+          "Антивирус Windows Defender или сканирование в реальном времени выключены (если только вы осознанно не используете сторонний антивирус).",
+        potentialImpact:
+          "Без активной антивирусной защиты вредоносные файлы и скрипты могут выполняться беспрепятственно.",
+        recommendedAction:
+          "Включите защиту в реальном времени в «Безопасность Windows -> Защита от вирусов и угроз» (или убедитесь, что сторонний антивирус активен).",
+      };
+
+    case "WIN_SEC_DEFENDER_ACTIVE":
+      return {
+        title: "Защита в реальном времени Microsoft Defender активна",
+        description:
+          "Антивирус Microsoft Defender и сканирование в реальном времени включены.",
+        potentialImpact:
+          "Активное сканирование защищает систему от известного вредоносного ПО и подозрительной активности.",
+        recommendedAction:
+          "Поддерживайте антивирусные базы Microsoft Defender в актуальном состоянии.",
+      };
+
+    case "WIN_SEC_DEFENDER_TAMPER_OFF":
+      return {
+        title: "Защита от подделки (Tamper Protection) в Microsoft Defender отключена",
+        description:
+          "Отключена функция Tamper Protection, защищающая настройки антивируса от несанкционированного изменения.",
+        potentialImpact:
+          "Вредоносные скрипты или программы могут проще отключить защиту Microsoft Defender.",
+        recommendedAction:
+          "Включите «Защита от подделки» в «Безопасность Windows -> Защита от вирусов и угроз -> Управление настройками».",
+      };
+
+    case "WIN_SEC_DEFENDER_SIGNATURES_STALE": {
+      const days = numParam(p, "ageDays");
+      return {
+        title: `Антивирусные базы Microsoft Defender устарели (${days} дн.)`,
+        description:
+          "Сигнатуры безопасности Microsoft Defender не обновлялись более 7 дней.",
+        potentialImpact:
+          "Новые угрозы могут не обнаруживаться устаревшими базами.",
+        recommendedAction:
+          "Обновите базы в «Безопасность Windows -> Обновления защиты от вирусов и угроз» или командой `Update-MpSignature`.",
+      };
+    }
+
+    case "WIN_SEC_BITLOCKER_ENABLED":
+      return {
+        title: "Шифрование диска BitLocker включено на системном томе",
+        description:
+          "Системный раздел Windows защищён шифрованием диска BitLocker.",
+        potentialImpact:
+          "Данные на накопителе защищены при физической утере или краже устройства.",
+        recommendedAction:
+          "Убедитесь, что ключ восстановления BitLocker надёжно сохранён в автономном месте или в учётной записи Microsoft.",
+      };
+
+    case "WIN_SEC_BITLOCKER_DISABLED":
+      return {
+        title: "Шифрование диска BitLocker не включено на системном томе",
+        description:
+          "На системном диске Windows не обнаружено активной защиты BitLocker.",
+        potentialImpact:
+          "Без шифрования диска при физическом доступе к накопителю файлы можно прочитать в обход ОС.",
+        recommendedAction:
+          "Рассмотрите включение BitLocker / шифрования устройства в «Параметры -> Конфиденциальность и защита -> Шифрование устройства».",
+      };
+
+    case "WIN_SEC_BITLOCKER_ELEVATION_REQUIRED":
+      return {
+        title: "Для проверки BitLocker требуются права администратора",
+        description:
+          "Обычный пользователь не может прочитать статус шифрования через `manage-bde -status`.",
+        potentialImpact:
+          "Статус шифрования диска не подтверждён без проверки с повышенными правами.",
+        recommendedAction:
+          "Запустите «Глубокий аудит (Администратор)» через UAC или выполните `manage-bde -status` в терминале от администратора.",
+      };
+
+    case "WIN_SEC_SECURE_BOOT_ENABLED":
+      return {
+        title: "Безопасная загрузка UEFI Secure Boot включена",
+        description:
+          "Аппаратная проверка подписей загрузчика UEFI Secure Boot активна (`UEFISecureBootEnabled=1`).",
+        potentialImpact:
+          "Помогает предотвратить загрузку неподписанных загрузчиков и буткитов до старта Windows.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "WIN_SEC_SECURE_BOOT_DISABLED":
+      return {
+        title: "Безопасная загрузка UEFI Secure Boot отключена",
+        description:
+          "UEFI Secure Boot выключен в прошивке (`UEFISecureBootEnabled=0`).",
+        potentialImpact:
+          "Неподписанные загрузчики и руткиты уровня загрузки не блокируются на этапе старта UEFI.",
+        recommendedAction:
+          "Включите Secure Boot в настройках UEFI/BIOS, если это совместимо с вашей конфигурацией ОС.",
+      };
+
+    case "WIN_SEC_SMARTSCREEN_DISABLED":
+      return {
+        title: "Защита Microsoft Defender SmartScreen отключена",
+        description:
+          "Репутационная проверка загружаемых приложений и файлов отключена (`SmartScreenEnabled=Off`).",
+        potentialImpact:
+          "Система не предупреждает пользователя перед запуском неизвестных или потенциально опасных исполняемых файлов.",
+        recommendedAction:
+          "Включите SmartScreen в «Безопасность Windows -> Управление приложениями и браузером -> Защита на основе репутации».",
+      };
+
+    case "WIN_SEC_LSA_PROTECTION_ENABLED":
+      return {
+        title: "Защита локальной службы безопасности (LSA / RunAsPPL) включена",
+        description:
+          "Процесс LSASS работает в защищённом режиме Protected Process Light (`RunAsPPL`), защищая учётные данные в памяти.",
+        potentialImpact:
+          "Снижает риск извлечения паролей и токенов из памяти процесса LSASS.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "WIN_SEC_LSA_PROTECTION_OFF":
+      return {
+        title: "Защита локальной службы безопасности (LSA / RunAsPPL) не включена",
+        description:
+          "Параметр `RunAsPPL` равен `0`: процесс LSASS не защищён режимом Protected Process Light.",
+        potentialImpact:
+          "Повышает риск дампа учётных данных из памяти при компрометации прав локального администратора.",
+        recommendedAction:
+          "Включите «Защита локальной службы безопасности» в «Безопасность Windows -> Безопасность устройства -> Изоляция ядра».",
+      };
+
+    case "WIN_APPS_PS_EXEC_POLICY_PERMISSIVE": {
+      const policies = strArrayParam(p, "policies").join(", ");
+      return {
+        title: `Ослабленная политика выполнения PowerShell (${policies})`,
+        description:
+          "Для постоянной области PowerShell задана политика `Bypass` или `Unrestricted`, разрешающая запуск неподписанных скриптов без предупреждений.",
+        potentialImpact:
+          "Повышает риск случайного выполнения скачанных или недоверенных PowerShell-скриптов.",
+        recommendedAction:
+          "Установите более строгую политику, например `RemoteSigned`: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.",
+      };
+    }
+
+    case "WIN_APPS_PS_EXEC_POLICY_OK":
+      return {
+        title: "Политика выполнения PowerShell настроена безопасно",
+        description:
+          "Постоянных политик `Bypass` или `Unrestricted` для PowerShell не обнаружено.",
+        potentialImpact: "Базовые защитные ограничения запуска скриптов PowerShell сохранены.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "WIN_APPS_DEVELOPER_MODE_ENABLED":
+      return {
+        title: "Включён «Режим разработчика» Windows",
+        description:
+          "Параметр `AllowDevelopmentWithoutDevLicense` включён, что разрешает неопубликованную установку (sideloading) неподписанных пакетов приложений.",
+        potentialImpact:
+          "Немного расширяет поверхность локальной установки приложений по сравнению со стандартным режимом.",
+        recommendedAction:
+          "Отключите Режим разработчика в «Параметры -> Система -> Для разработчиков», если вы не разрабатываете приложения под Windows.",
+      };
+
+    case "WIN_APPS_INVENTORY": {
+      const count = numParam(p, "count");
+      return {
+        title: `Проинвентаризировано установленных приложений Windows: ${count}`,
+        description:
+          "Выполнена инвентаризация программ из веток реестра `HKLM`/`HKCU\\...\\Uninstall`.",
+        potentialImpact:
+          "Обеспечивает базовый обзор установленного на компьютере программного обеспечения.",
+        recommendedAction:
+          "Периодически удаляйте неиспользуемые программы и обновляйте стороннее ПО (например, через `winget upgrade`).",
+      };
+    }
+
     default:
       return {
         title: finding.title,

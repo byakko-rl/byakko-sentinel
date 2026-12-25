@@ -105,6 +105,7 @@ export function ElevatedAuditModal({
     }
   }
 
+  const isWindowsUac = plan?.elevationMethod === "uac";
   const canRunPkexec =
     Boolean(plan?.pkexecAvailable || plan?.alreadyPrivileged) &&
     selected.length > 0 &&
@@ -132,10 +133,14 @@ export function ElevatedAuditModal({
                 id="elevated-modal-title"
                 className="text-sm font-semibold text-[var(--byakko-text-primary)]"
               >
-                {t("privileged.modalTitle")}
+                {isWindowsUac
+                  ? t("privileged.winModalTitle")
+                  : t("privileged.modalTitle")}
               </h2>
               <p className="mt-0.5 text-xs text-[var(--byakko-text-secondary)]">
-                {t("privileged.modalSubtitle")}
+                {isWindowsUac
+                  ? t("privileged.winModalSubtitle")
+                  : t("privileged.modalSubtitle")}
               </p>
             </div>
           </div>
@@ -155,7 +160,11 @@ export function ElevatedAuditModal({
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           <div className="rounded-[5px] border border-[var(--byakko-success-border)] bg-[var(--byakko-success-soft)] p-3 flex items-start gap-2.5 text-xs text-[var(--byakko-text-primary)]">
             <Lock className="h-4 w-4 text-[var(--byakko-success)] mt-0.5 shrink-0" />
-            <span className="leading-relaxed">{t("privileged.safetyNote")}</span>
+            <span className="leading-relaxed">
+              {isWindowsUac
+                ? t("privileged.winSafetyNote")
+                : t("privileged.safetyNote")}
+            </span>
           </div>
 
           {cancelled && (
@@ -323,7 +332,9 @@ export function ElevatedAuditModal({
             <span>
               {running
                 ? t("privileged.runningElevated")
-                : t("privileged.runViaPkexec")}
+                : isWindowsUac
+                  ? t("privileged.runViaUac")
+                  : t("privileged.runViaPkexec")}
             </span>
           </button>
         </div>

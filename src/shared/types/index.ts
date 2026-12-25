@@ -188,5 +188,6 @@ export interface PrivilegedAuditPlan {
   pkexecAvailable: boolean;
   pkexecPath: string | null;
   alreadyPrivileged: boolean;
+  elevationMethod?: string;
   probes: PrivilegedProbeSpec[];
 }
