@@ -1,4 +1,6 @@
-use crate::error::{AppError, AppResult};
+#[cfg(unix)]
+use crate::error::AppError;
+use crate::error::AppResult;
 use crate::platform::detect_basic_system_info;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
