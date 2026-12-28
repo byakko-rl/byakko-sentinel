@@ -15,13 +15,17 @@ import {
   X,
 } from "lucide-react";
 import {
+  appendClientLog,
   compareAudits,
   deleteAudit,
   exportAuditReport,
+  exportDiagnosticsLog,
   getAndroidBridge,
   getAuditById,
+  getDiagnosticsLog,
   listAuditHistory,
   listReportExports,
+  pickDiagnosticsLogSavePath,
   pickReportSavePath,
   recordExternalReportExport,
   writeRenderedReportFile,
@@ -91,6 +95,7 @@ export function ReportsPage({
   const [exportMenuId, setExportMenuId] = useState<string | null>(null);
   const [exportLocale, setExportLocale] = useState<SupportedLocale>(locale);
   const [busyAuditId, setBusyAuditId] = useState<string | null>(null);
+  const [logsBusy, setLogsBusy] = useState(false);
 
   useEffect(() => {
     setExportLocale(locale);
@@ -280,6 +285,80 @@ export function ReportsPage({
     }
   }
 
+  function buildDiagnosticsFileName(): string {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    return `byakko-sentinel-logs-${stamp}.txt`;
+  }
+
+  async function handleExportDiagnostics() {
+    if (!canUseDesktopRuntime) return;
+    setErrorMsg(null);
+    setExportNotice(null);
+    setLogsBusy(true);
+    try {
+      const fileName = buildDiagnosticsFileName();
+      if (isAndroid) {
+        const bridge = getAndroidBridge();
+        if (bridge?.saveReportToDownloads) {
+          const content = await getDiagnosticsLog();
+          const raw = bridge.saveReportToDownloads(fileName, "text/plain", content);
+          const parsed = JSON.parse(raw) as { ok: boolean; path?: string; error?: string };
+          if (!parsed.ok || !parsed.path) {
+            throw new Error(parsed.error ?? "Failed to save diagnostic logs to Downloads");
+          }
+          const bytes = new TextEncoder().encode(content).length;
+          setExportNotice(
+            `${t("diagnostics.exportedNotice")}: ${parsed.path} (${formatBytes(bytes)})`,
+          );
+          return;
+        }
+        const savedPath = await exportDiagnosticsLog("auto");
+        setExportNotice(`${t("diagnostics.exportedNotice")}: ${savedPath}`);
+        return;
+      }
+
+      const destination = await pickDiagnosticsLogSavePath(fileName);
+      if (!destination) return;
+      const savedPath = await exportDiagnosticsLog(destination);
+      setExportNotice(`${t("diagnostics.exportedNotice")}: ${savedPath}`);
+    } catch (err) {
+      const details = formatErr(err);
+      void appendClientLog("ERROR", "reports", `Diagnostics export failed: ${details}`);
+      setErrorMsg(`${t("diagnostics.exportError")}: ${details}`);
+    } finally {
+      setLogsBusy(false);
+    }
+  }
+
+  async function handleShareDiagnostics() {
+    if (!canUseDesktopRuntime) return;
+    setErrorMsg(null);
+    setExportNotice(null);
+    setLogsBusy(true);
+    try {
+      const bridge = getAndroidBridge();
+      if (!bridge?.shareReport) {
+        throw new Error("Android Share bridge is not available");
+      }
+      const content = await getDiagnosticsLog();
+      const fileName = buildDiagnosticsFileName();
+      const raw = bridge.shareReport(fileName, "text/plain", content);
+      const parsed = JSON.parse(raw) as { ok: boolean; error?: string };
+      if (!parsed.ok) {
+        throw new Error(parsed.error ?? "Failed to share diagnostic logs");
+      }
+      setExportNotice(t("diagnostics.sharedNotice"));
+    } catch (err) {
+      const details = formatErr(err);
+      void appendClientLog("ERROR", "reports", `Diagnostics share failed: ${details}`);
+      setErrorMsg(`${t("diagnostics.exportError")}: ${details}`);
+    } finally {
+      setLogsBusy(false);
+    }
+  }
+
   async function handleCompare() {
     if (!baseId || !targetId) return;
     setComparing(true);
@@ -300,22 +379,46 @@ export function ReportsPage({
         title={t("reports.title")}
         subtitle={t("reports.subtitle")}
         action={
-          storageStats && (
-            <div className="flex items-center gap-4 font-mono text-xs text-[var(--byakko-text-secondary)]">
-              <span>
-                {t("reports.storedAudits")}:{" "}
-                <strong className="text-[var(--byakko-text-primary)]">
-                  {storageStats.auditRunsCount}
-                </strong>
-              </span>
-              <span>
-                {t("reports.exportedReports")}:{" "}
-                <strong className="text-[var(--byakko-text-primary)]">
-                  {storageStats.exportedReportsCount}
-                </strong>
-              </span>
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            {storageStats && (
+              <div className="flex items-center gap-3 font-mono text-xs text-[var(--byakko-text-secondary)]">
+                <span>
+                  {t("reports.storedAudits")}:{" "}
+                  <strong className="text-[var(--byakko-text-primary)]">
+                    {storageStats.auditRunsCount}
+                  </strong>
+                </span>
+                <span>
+                  {t("reports.exportedReports")}:{" "}
+                  <strong className="text-[var(--byakko-text-primary)]">
+                    {storageStats.exportedReportsCount}
+                  </strong>
+                </span>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={logsBusy || !canUseDesktopRuntime}
+                onClick={() => void handleExportDiagnostics()}
+                className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                <span>{t("diagnostics.exportButton")}</span>
+              </button>
+              {isAndroid && (
+                <button
+                  type="button"
+                  disabled={logsBusy || !canUseDesktopRuntime}
+                  onClick={() => void handleShareDiagnostics()}
+                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-accent)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  <span>{t("diagnostics.shareButton")}</span>
+                </button>
+              )}
             </div>
-          )
+          </div>
         }
       />
 

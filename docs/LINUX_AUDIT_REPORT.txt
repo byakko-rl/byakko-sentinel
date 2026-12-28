@@ -1,11 +1,11 @@
 ================================================================================
 BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛЬКО LINUX)
 ================================================================================
-Дата аудита:       2026-12-28 (НАРЯД #3 выполнен — адаптивные шрифты + uiScale под v0.5.3)
+Дата аудита:       2026-12-29 (НАРЯД #4 выполнен — глобальный перехват ошибок UI + блок логов в Настройках)
 Версия проекта:    0.5.2 -> 0.5.3 (в рабочем дереве; Linux amd64 / Ubuntu & Debian-based)
 Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
 Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (private)
-Текущий коммит:    v0.5.2 (main) + изменения НАРЯДА #3 (адаптивная типографика и uiScale)
+Текущий коммит:    29dd875 (main) + изменения НАРЯДА #4 (диагностические логи UI/Settings)
 Принцип работы:    Local-first, строго read-only аудит, без телеметрии и автоизменений ОС
 
 ================================================================================
@@ -309,6 +309,43 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
 - Rust Clippy (--all-targets -- -D warnings):     PASS (0 предупреждений)
 - Запрещённые файлы (DashboardPage.tsx, FindingCard.tsx, ElevatedAuditModal.tsx,
   command_runner.rs, privileged.rs, docs/SYNC_BOARD.md): НЕ ТРОНУТЫ.
+
+================================================================================
+5.5. НАРЯД #4 (2026-12-29) — Глобальный перехват ошибок UI и блок диагностики
+================================================================================
+Агент: byakko-linux (строго в списке разрешённых файлов docs/SYNC_BOARD.md)
+
+Изменённые файлы (без пересечений с Windows/Android):
+1. src/App.tsx:
+   - Подключён глобальный перехват window.addEventListener("error", ...) и
+     window.addEventListener("unhandledrejection", ...) с записью в локальный журнал
+     через appendClientLog("ERROR", "ui", ...).
+   - При успешном старте (loadBootstrap) записывается диагностическая строка окружения:
+     os, version, viewport (innerWidth x innerHeight), dpr (devicePixelRatio), uiScale.
+   - Ошибки loadBootstrap, handleRunAudit, handleRunElevatedAudit логируются через
+     appendClientLog (уровень ERROR, либо WARN при отмене пользователем CANCELLED).
+2. src/features/settings/SettingsPage.tsx:
+   - Добавлена секция «Диагностические логи» (diagnostics.sectionTitle / sectionDescription)
+     с использованием готовых ключей diagnostics.* и API из sentinelApi.ts:
+     * «Выгрузить логи (.txt)» (diagnostics.exportButton):
+       - Desktop (Linux/Windows): pickDiagnosticsLogSavePath("byakko-sentinel-logs-YYYYMMDD-HHMMSS.txt")
+         -> exportDiagnosticsLog(destination) с выводом пути сохранения.
+       - Android: getDiagnosticsLog() -> getAndroidBridge().saveReportToDownloads(fileName, "text/plain", content)
+         с fallback на exportDiagnosticsLog("auto").
+     * На Android дополнительно отображается кнопка «Поделиться логами» (diagnostics.shareButton)
+       через getAndroidBridge().shareReport(fileName, "text/plain", content).
+     * «Очистить логи» (diagnostics.clearButton) -> clearDiagnosticsLog().
+
+Результаты проверок после НАРЯДА #4 (2026-12-29):
+- TypeScript (npx tsc --noEmit):                  PASS (0 ошибок)
+- Frontend build (vite build):                    PASS (1615 модулей, 3.19s; CSS 38.10 kB, JS 526.65 kB / 140.17 kB gzip)
+- Локализация (en.json vs ru.json):               PASS (297 / 297 ключей, 0 расхождений; файлы не правились)
+- Rust (cargo test / clippy):                     ОЖИДАЕТ ФИКСА В ЗОНЕ byakko-windows
+  * При параллельном запуске зафиксирована ошибка компиляции в чужом файле
+    src-tauri/src/engine/privileged.rs:445 (score.overall_score вместо score.score).
+  * Файл privileged.rs запрещён к редактированию в НАРЯДЕ #4 для byakko-linux и не тронут.
+- Запрещённые файлы (ReportsPage.tsx, command_runner.rs, privileged.rs, en.json,
+  ru.json, gen/android/, docs/SYNC_BOARD.md): НЕ ТРОНУТЫ.
 
 ================================================================================
 6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64 — v0.5.1)

@@ -366,5 +366,16 @@
       "security_config": "Проверка статуса шифрования BitLocker (`manage-bde -status`) и Windows Defender.",
       "ssh": "Чтение защищённого файла конфигурации OpenSSH Server (`%ProgramData%\\ssh\\sshd_config`)."
     }
+  },
+  "diagnostics": {
+    "sectionTitle": "Диагностические логи",
+    "sectionDescription": "Локальный кольцевой журнал работы приложения (до 512 КБ, приватные права) для отладки сбоев аудита, UAC/pkexec и интерфейса. Никогда не отправляется автоматически.",
+    "exportButton": "Выгрузить логи (.txt)",
+    "shareButton": "Поделиться логами",
+    "clearButton": "Очистить логи",
+    "exportedNotice": "Диагностические логи сохранены",
+    "sharedNotice": "Открыто системное меню отправки логов",
+    "clearedNotice": "Диагностические логи очищены",
+    "exportError": "Не удалось выгрузить диагностические логи"
   }
 }

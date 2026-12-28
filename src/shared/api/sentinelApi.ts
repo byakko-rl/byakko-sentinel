@@ -220,3 +220,46 @@ export async function listReportExports(
     limit: limit ?? 50,
   });
 }
+
+export async function appendClientLog(
+  level: "INFO" | "WARN" | "ERROR",
+  tag: string,
+  message: string,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<void>("append_client_log", { level, tag, message });
+  } catch {
+    // Never let diagnostics logging break UI flows
+  }
+}
+
+export async function getDiagnosticsLog(): Promise<string> {
+  return invoke<string>("get_diagnostics_log");
+}
+
+export async function pickDiagnosticsLogSavePath(
+  defaultFileName: string,
+): Promise<string | null> {
+  try {
+    const result = await save({
+      defaultPath: defaultFileName,
+      filters: [{ name: "Diagnostics Log", extensions: ["txt", "log"] }],
+    });
+    return typeof result === "string" && result.trim().length > 0
+      ? result
+      : null;
+  } catch {
+    return "auto";
+  }
+}
+
+export async function exportDiagnosticsLog(
+  destinationPath: string,
+): Promise<string> {
+  return invoke<string>("export_diagnostics_log", { destinationPath });
+}
+
+export async function clearDiagnosticsLog(): Promise<void> {
+  return invoke<void>("clear_diagnostics_log");
+}

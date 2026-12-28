@@ -452,4 +452,58 @@ Rust-процесса блокируется SELinux-политикой Android 
 - Rust Clippy (`--all-targets -- -D warnings`):PASS (0 предупреждений)
 - Инварианты: `technical_evidence` не изменяется, `finding.status` в БД не
   ломается, ручная проверка визуально отличима от автоматической.
+
+================================================================================
+12. НАРЯД #4 — ДИАГНОСТИЧЕСКИЕ ЛОГИ KOTLIN-МОСТА И ВЫГРУЗКА В «ОТЧЁТАХ» (v0.5.3)
+================================================================================
+Дата: 2026-12-29
+Задача: подключить запись ошибок Kotlin-моста `AndroidAuditBridge.kt` в общий
+локальный файл `filesDir/diagnostics.log` и добавить компактную кнопку выгрузки
+логов (и «Поделиться логами» на Android) прямо в `src/features/reports/ReportsPage.tsx`.
+
+Изменённые файлы (строго по списку разрешённых файлов НАРЯДА #4):
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt
+  - src-tauri/src/platform/android/mod.rs
+  - src/features/reports/ReportsPage.tsx
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (Файлы `App.tsx`, `SettingsPage.tsx`, `command_runner.rs`, `privileged.rs`,
+  `en.json`, `ru.json`, `SYNC_BOARD.md` не изменялись.)
+
+Что реализовано:
+1. `AndroidAuditBridge.kt`:
+   - Добавлен потокобезопасный кольцевой логгер `AndroidAuditBridge.logEvent(context, level, message)`,
+     пишущий в `filesDir/diagnostics.log` в едином формате ядра:
+     `[YYYY-MM-DDTHH:MM:SSZ] [WARN|ERROR] [android-bridge] <sanitized message>`
+     (UTC timestamp, санитизация управляющих символов, лимит 1000 символов,
+     авто-ротация 512 KiB -> 256 KiB по границе строки, без чувствительных данных).
+   - Подключено логирование всех ключевых исключений:
+     * `collectAndWriteTelemetry`: сбои `ConnectivityManager`, `AccessibilityManager`,
+       `KeyguardManager`, `DevicePolicyManager`, `PackageManager` (`WARN`) и ошибки
+       записи `android_telemetry.json` (`ERROR`).
+     * `ByakkoAndroidJsBridge`: ошибки `saveReportToDownloads` (`ERROR`),
+       `shareReport` (`ERROR`), fallback и ошибки `openSystemSettings` (`WARN`/`ERROR`).
+
+2. `src-tauri/src/platform/android/mod.rs`:
+   - В `read_native_telemetry()` добавлено логирование ошибок чтения (`WARN`) и
+     парсинга JSON (`ERROR`) файла `android_telemetry.json` с тегом
+     `"android-telemetry"`.
+
+3. `src/features/reports/ReportsPage.tsx`:
+   - В шапку (`SectionHeader` action) добавлена компактная адаптивная панель с
+     кнопкой «Выгрузить логи (.txt)» (`diagnostics.exportButton`) и на Android
+     рядом «Поделиться логами» (`diagnostics.shareButton`), не ломающая мобильную
+     верстку Honor/Samsung и D-pad навигацию Android TV.
+   - На Android экспорт идёт через `getDiagnosticsLog()` -> `saveReportToDownloads`
+     (с fallback на `exportDiagnosticsLog("auto")`) и `shareReport` (`text/plain`);
+     на десктопе — через `pickDiagnosticsLogSavePath` -> `exportDiagnosticsLog`.
+   - Ошибки экспорта/шеринга логируются через `appendClientLog("ERROR", "reports", ...)`
+     и отображаются пользователю через готовые ключи `diagnostics.*`.
+
+Результаты проверок (НАРЯД #4):
+- TypeScript (`npx tsc --noEmit`):                   PASS (0 ошибок)
+- Vite production build (`npm run build`):           PASS (1615 модулей)
+- i18n parity (`en.json` vs `ru.json`):              PASS (297 / 297 ключей, 0 расхождений)
+- Kotlin compile (`:app:compileUniversalReleaseKotlin`): PASS (0 ошибок)
+- Rust tests (`cargo test`):                         PASS (74 / 74 unit + 1 / 1 integration)
+- Rust Clippy (`--all-targets -- -D warnings`):      PASS (0 предупреждений)
 ================================================================================

@@ -6,6 +6,7 @@ import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import {
+  appendClientLog,
   checkForAppUpdate,
   getAppInfo,
   getLatestAudit,
@@ -185,7 +186,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.5.2"}
+              appVersion={appInfo?.version ?? "0.5.3"}
               osFamily={osFamily}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}
@@ -216,6 +217,35 @@ export default function App() {
   const [elevatedRunning, setElevatedRunning] = useState(false);
   const [elevatedError, setElevatedError] = useState<string | null>(null);
   const [elevatedCancelled, setElevatedCancelled] = useState(false);
+
+  // Global UI error & unhandled rejection capture into local diagnostics log
+  useEffect(() => {
+    function handleWindowError(event: ErrorEvent) {
+      const location = event.filename
+        ? ` (${event.filename}:${event.lineno}:${event.colno})`
+        : "";
+      const detail = event.message || formatError(event.error);
+      void appendClientLog("ERROR", "ui", `window.error: ${detail}${location}`);
+    }
+
+    function handleUnhandledRejection(event: PromiseRejectionEvent) {
+      void appendClientLog(
+        "ERROR",
+        "ui",
+        `unhandledrejection: ${formatError(event.reason)}`,
+      );
+    }
+
+    window.addEventListener("error", handleWindowError);
+    window.addEventListener("unhandledrejection", handleUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", handleWindowError);
+      window.removeEventListener(
+        "unhandledrejection",
+        handleUnhandledRejection,
+      );
+    };
+  }, []);
 
   // Sync Byakko theme & UI scale tokens onto <html>
   useEffect(() => {
@@ -271,12 +301,19 @@ export default function App() {
         getLatestAudit(),
       ]);
       setAppInfo(info);
-      setPreferences({
+      const mergedPrefs: AppPreferences = {
         ...DEFAULT_PREFERENCES,
         ...prefs,
-      });
+      };
+      setPreferences(mergedPrefs);
       setStorageStats(stats);
       setLatestAudit(audit);
+
+      void appendClientLog(
+        "INFO",
+        "ui",
+        `startup os=${info.systemInfo.osFamily} version=${info.version} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} uiScale=${mergedPrefs.uiScale}`,
+      );
 
       if (prefs.autoCheckUpdates && info.systemInfo.osFamily !== "android") {
         void checkForAppUpdate()
@@ -288,7 +325,9 @@ export default function App() {
           });
       }
     } catch (err) {
-      setErrorMessage(formatError(err));
+      const msg = formatError(err);
+      setErrorMessage(msg);
+      void appendClientLog("ERROR", "ui", `loadBootstrap failed: ${msg}`);
     } finally {
       setLoading(false);
     }
@@ -308,7 +347,9 @@ export default function App() {
       const stats = await getStorageStats();
       setStorageStats(stats);
     } catch (err) {
-      setErrorMessage(formatError(err));
+      const msg = formatError(err);
+      setErrorMessage(msg);
+      void appendClientLog("ERROR", "audit", `runSecurityAudit failed: ${msg}`);
     } finally {
       setRunningAudit(false);
     }
@@ -340,8 +381,19 @@ export default function App() {
         (err as { code: unknown }).code === "CANCELLED"
       ) {
         setElevatedCancelled(true);
+        void appendClientLog(
+          "WARN",
+          "privileged",
+          "Elevated audit cancelled by user",
+        );
       } else {
-        setElevatedError(formatError(err));
+        const msg = formatError(err);
+        setElevatedError(msg);
+        void appendClientLog(
+          "ERROR",
+          "privileged",
+          `runPrivilegedAudit failed: ${msg}`,
+        );
       }
     } finally {
       setElevatedRunning(false);

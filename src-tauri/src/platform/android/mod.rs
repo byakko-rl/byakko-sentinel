@@ -90,8 +90,26 @@ pub(crate) struct AndroidNativeTelemetry {
 pub(crate) fn read_native_telemetry() -> Option<AndroidNativeTelemetry> {
     let dir = APP_FILES_DIR.get()?;
     let path = dir.join("android_telemetry.json");
-    let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str::<AndroidNativeTelemetry>(&raw).ok()
+    let raw = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(err) => {
+            crate::diagnostics::log_warn(
+                "android-telemetry",
+                &format!("Failed to read android_telemetry.json: {err}"),
+            );
+            return None;
+        }
+    };
+    match serde_json::from_str::<AndroidNativeTelemetry>(&raw) {
+        Ok(telemetry) => Some(telemetry),
+        Err(err) => {
+            crate::diagnostics::log_error(
+                "android-telemetry",
+                &format!("Failed to parse android_telemetry.json: {err}"),
+            );
+            None
+        }
+    }
 }
 
 pub struct AndroidPlatformProvider;

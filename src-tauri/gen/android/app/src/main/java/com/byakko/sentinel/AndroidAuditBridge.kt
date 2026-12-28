@@ -23,8 +23,74 @@ import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 object AndroidAuditBridge {
+
+    private const val LOG_FILE_NAME = "diagnostics.log"
+    private const val MAX_LOG_BYTES = 512L * 1024L
+    private const val TRIM_KEEP_BYTES = 256 * 1024
+    private const val MAX_MESSAGE_CHARS = 1000
+    private val logLock = Any()
+
+    fun logEvent(context: Context, level: String, message: String) {
+        try {
+            val cleanLevel = when (level.trim().uppercase(Locale.US)) {
+                "ERROR" -> "ERROR"
+                "WARN", "WARNING" -> "WARN"
+                else -> "INFO"
+            }
+            val cleaned = buildString(message.length.coerceAtMost(MAX_MESSAGE_CHARS)) {
+                var count = 0
+                for (ch in message) {
+                    if (count >= MAX_MESSAGE_CHARS) break
+                    append(
+                        when {
+                            ch == '\r' || ch == '\n' || ch == '\t' || ch.isISOControl() -> ' '
+                            else -> ch
+                        }
+                    )
+                    count++
+                }
+            }.trim()
+            val suffix = if (message.length > MAX_MESSAGE_CHARS) " [truncated]" else ""
+            val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val ts = sdf.format(Date())
+            val line = "[$ts] [$cleanLevel] [android-bridge] $cleaned$suffix\n"
+
+            synchronized(logLock) {
+                val logFile = File(context.filesDir, LOG_FILE_NAME)
+                if (logFile.exists() && logFile.length() + line.toByteArray(Charsets.UTF_8).size > MAX_LOG_BYTES) {
+                    val data = logFile.readBytes()
+                    if (data.size > TRIM_KEEP_BYTES) {
+                        val startOffset = data.size - TRIM_KEEP_BYTES
+                        var newlineIdx = -1
+                        for (i in startOffset until data.size) {
+                            if (data[i] == '\n'.code.toByte()) {
+                                newlineIdx = i + 1
+                                break
+                            }
+                        }
+                        val keepFrom = if (newlineIdx in startOffset until data.size) newlineIdx else startOffset
+                        logFile.writeBytes(data.copyOfRange(keepFrom, data.size))
+                    }
+                }
+                logFile.appendText(line, Charsets.UTF_8)
+            }
+        } catch (_: Throwable) {
+            // Diagnostics logging must never disrupt audit or UI flows
+        }
+    }
+
+    private fun describeError(t: Throwable): String {
+        val msg = t.message?.takeIf { it.isNotBlank() }
+        return if (msg != null) "${t.javaClass.simpleName}: $msg" else t.javaClass.simpleName
+    }
 
     fun collectAndWriteTelemetry(context: Context): String {
         val root = JSONObject()
@@ -81,8 +147,8 @@ object AndroidAuditBridge {
                     }
                 }
             }
-        } catch (_: Throwable) {
-            // Keep null/default if restricted
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "ConnectivityManager telemetry failed: ${describeError(t)}")
         }
 
         val cr = context.contentResolver
@@ -120,8 +186,8 @@ object AndroidAuditBridge {
                     }
                 }
             }
-        } catch (_: Throwable) {
-            // fallback below
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "AccessibilityManager telemetry failed: ${describeError(t)}")
         }
         if (!accChecked) {
             val rawAcc = safeSecureString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
@@ -149,7 +215,9 @@ object AndroidAuditBridge {
             if (km != null) {
                 root.put("deviceSecure", km.isDeviceSecure)
             }
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "KeyguardManager telemetry failed: ${describeError(t)}")
+        }
 
         try {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
@@ -164,7 +232,9 @@ object AndroidAuditBridge {
                 }
                 root.put("dpmEncryptionStatus", encStr)
             }
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "DevicePolicyManager telemetry failed: ${describeError(t)}")
+        }
 
         // 6. Play Protect / Package Verifier & Unknown Sources
         root.put("packageVerifierEnabled", safeGlobalInt(cr, "package_verifier_enable"))
@@ -184,7 +254,9 @@ object AndroidAuditBridge {
             val sample = JSONArray()
             userPkgs.take(20).forEach { sample.put(it) }
             root.put("userAppsSample", sample)
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "PackageManager inventory failed: ${describeError(t)}")
+        }
 
         val jsonText = root.toString()
         try {
@@ -192,7 +264,9 @@ object AndroidAuditBridge {
             val dst = File(context.filesDir, "android_telemetry.json")
             tmp.writeText(jsonText, Charsets.UTF_8)
             tmp.renameTo(dst)
-        } catch (_: Throwable) {}
+        } catch (t: Throwable) {
+            logEvent(context, "ERROR", "Failed to write android_telemetry.json: ${describeError(t)}")
+        }
 
         return jsonText
     }
@@ -254,6 +328,11 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
                 res.put("path", outFile.absolutePath)
             }
         } catch (t: Throwable) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "ERROR",
+                "saveReportToDownloads(${fileName.take(80)}) failed: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+            )
             res.put("ok", false)
             res.put("error", t.message ?: t.toString())
         }
@@ -288,6 +367,11 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
             res.put("ok", true)
             res.put("path", outFile.absolutePath)
         } catch (t: Throwable) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "ERROR",
+                "shareReport(${fileName.take(80)}) failed: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+            )
             res.put("ok", false)
             res.put("error", t.message ?: t.toString())
         }
@@ -310,12 +394,30 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
             activity.runOnUiThread {
                 try {
                     activity.startActivity(intent)
-                } catch (_: Throwable) {
-                    activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (t: Throwable) {
+                    AndroidAuditBridge.logEvent(
+                        activity.applicationContext,
+                        "WARN",
+                        "openSystemSettings($section) fell back to ACTION_SETTINGS: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+                    )
+                    try {
+                        activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (fallbackErr: Throwable) {
+                        AndroidAuditBridge.logEvent(
+                            activity.applicationContext,
+                            "ERROR",
+                            "openSystemSettings($section) fallback failed: ${fallbackErr.javaClass.simpleName}: ${fallbackErr.message ?: "unknown"}"
+                        )
+                    }
                 }
             }
             true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "ERROR",
+                "openSystemSettings($section) failed: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+            )
             false
         }
     }

@@ -144,10 +144,20 @@
    - `engine::command_runner::tests::formats_windows_uac_argument_list_with_spaces_safely`
    - `engine::command_runner::tests::rejects_unsafe_windows_uac_arguments_and_quotes`
 
-### Статус проверок (`2026-12-28`, `v0.5.3` после НАРЯД #3)
+### НАРЯД #4 — Подробное диагностическое логирование (`2026-12-29`, `v0.5.3`, `byakko-windows`)
+1. **[x] Логирование в `src-tauri/src/engine/command_runner.rs`** (без чувствительных аргументов и содержимого файлов):
+   - В `run_readonly_command_with_timeout`: при ошибке `spawn`, таймауте (`timed_out`) или ненулевом коде выхода пишется `crate::diagnostics::log_warn("cmd", ...)` с именем `AllowedBinary`, временем выполнения, кодом выхода и кратким `stderr` (до 200 символов через `snippet_for_log`).
+   - В `run_self_windows_elevated_probe` (тег `"uac"`): логируются старт (`modules_csv`, путь probe-файла), ошибка `spawn`, таймаут, отмена пользователем (`1223` / `UAC_CANCELLED`), ошибка с кодом и кратким `stderr`, либо успешное завершение с временем выполнения.
+   - В `run_self_privileged_probe` на Linux (тег `"pkexec"`): аналогичное логирование старта, `spawn`, таймаута, отмены (`126`/`127`), ошибки или успеха.
+2. **[x] Логирование в `src-tauri/src/engine/privileged.rs`** (тег `"privileged"`):
+   - В `run_combined_privileged_audit`: логируется старт (`os_family`, `already_privileged`, выбранные модули), все ветки отказов/отмены (UAC/pkexec spawn, timeout, cancel, non-zero exit, `symlink_metadata`, symlink/non-regular file reject, `read_to_string`, `serde_json::from_str`) и успешное завершение (`duration_ms`, количество модулей, `score`, `coverage`).
+3. **[x] Точечное логирование в `src-tauri/src/platform/windows/security_config.rs`** (тег `"win-sec"`):
+   - Логируются fallback с `Get-MpComputerStatus` на `SecurityCenter2` (при отсутствии данных Defender) и fallback с `Get-BitLockerVolume` на `manage-bde -status` (плюс недоступность `manage-bde`).
+
+### Статус проверок (`2026-12-29`, `v0.5.3` после НАРЯД #4)
 - `npx tsc --noEmit && npm run build`: **PASS** (0 ошибок).
-- Паритет i18n (`en.json` / `ru.json`): **PASS** (`288 / 288`, 0 расхождений).
-- `cargo test`: **PASS** (**72/72** unit-тестов + **1/1** интеграционный тест).
+- Паритет i18n (`en.json` / `ru.json`): **PASS** (`297 / 297`, 0 расхождений).
+- `cargo test`: **PASS** (**74/74** unit-тестов + **1/1** интеграционный тест).
 - `cargo clippy --all-targets -- -D warnings`: **PASS** (0 предупреждений).
 - `unsafe` в Rust: **0**.
 

@@ -243,7 +243,16 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
     let provider = default_platform_provider();
     let mut system_info = provider.detect_system_info();
 
-    // 1. Run privileged subset via one-shot pkexec (or directly if already root)
+    let requested_csv = csv_parts.join(",");
+    crate::diagnostics::log_info(
+        "privileged",
+        &format!(
+            "starting combined privileged audit: os={}, already_privileged={}, modules=[{}]",
+            system_info.os_family, system_info.is_privileged, requested_csv
+        ),
+    );
+
+    // 1. Run privileged subset via one-shot pkexec/UAC (or directly if already elevated)
     let privileged_results: Vec<ModuleResult> = if system_info.is_privileged {
         provider
             .audit_checks()
@@ -255,25 +264,33 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
         #[cfg(target_os = "linux")]
         {
             let exe = std::env::current_exe().and_then(std::fs::canonicalize)?;
-            let csv = csv_parts.join(",");
-            let out = run_self_privileged_probe(&exe, &csv, ELEVATION_TIMEOUT)
-                .map_err(|e| AppError::Internal(format!("pkexec execution failed: {e}")))?;
+            let out = run_self_privileged_probe(&exe, &requested_csv, ELEVATION_TIMEOUT)
+                .map_err(|e| {
+                    let msg = format!("pkexec execution failed: {e}");
+                    crate::diagnostics::log_error("privileged", &msg);
+                    AppError::Internal(msg)
+                })?;
 
             if out.timed_out {
-                return Err(AppError::Internal(
+                let msg =
                     "Privileged audit timed out waiting for authentication or completion"
-                        .to_string(),
-                ));
+                        .to_string();
+                crate::diagnostics::log_warn("privileged", &msg);
+                return Err(AppError::Internal(msg));
             }
             // pkexec exits with 126 when the user dismisses the Polkit auth dialog, 127 when unauthorized
             if matches!(out.exit_code, Some(126) | Some(127)) {
+                crate::diagnostics::log_warn(
+                    "privileged",
+                    "Linux pkexec authentication was cancelled by user",
+                );
                 return Err(AppError::Cancelled(
                     "Administrator authentication was cancelled".to_string(),
                 ));
             }
             if !out.success() {
                 let err_detail = out.stderr.trim();
-                return Err(AppError::Internal(format!(
+                let msg = format!(
                     "Privileged probe exited with status {:?}: {}",
                     out.exit_code,
                     if err_detail.is_empty() {
@@ -281,18 +298,21 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
                     } else {
                         err_detail
                     }
-                )));
+                );
+                crate::diagnostics::log_error("privileged", &msg);
+                return Err(AppError::Internal(msg));
             }
 
             serde_json::from_str::<Vec<ModuleResult>>(out.stdout.trim()).map_err(|e| {
-                AppError::Internal(format!("Failed to parse privileged probe output: {e}"))
+                let msg = format!("Failed to parse privileged probe output: {e}");
+                crate::diagnostics::log_error("privileged", &msg);
+                AppError::Internal(msg)
             })?
         }
 
         #[cfg(target_os = "windows")]
         {
             let exe = std::env::current_exe()?;
-            let csv = csv_parts.join(",");
             let probe_dir = std::env::var_os("LOCALAPPDATA")
                 .filter(|v| !v.is_empty())
                 .map(|v| std::path::PathBuf::from(v).join("ByakkoSentinel").join("probes"))
@@ -302,19 +322,32 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
                 "byakko-sentinel-probe-{}.json",
                 Uuid::new_v4()
             ));
-            let out = run_self_windows_elevated_probe(&exe, &csv, &temp_file, ELEVATION_TIMEOUT)
-                .map_err(|e| AppError::Internal(format!("UAC elevation failed: {e}")))?;
+            let out = run_self_windows_elevated_probe(
+                &exe,
+                &requested_csv,
+                &temp_file,
+                ELEVATION_TIMEOUT,
+            )
+            .map_err(|e| {
+                let msg = format!("UAC elevation failed: {e}");
+                crate::diagnostics::log_error("privileged", &msg);
+                AppError::Internal(msg)
+            })?;
 
             if out.timed_out {
                 let _ = std::fs::remove_file(&temp_file);
-                return Err(AppError::Internal(
-                    "Privileged audit timed out waiting for UAC approval or completion"
-                        .to_string(),
-                ));
+                let msg = "Privileged audit timed out waiting for UAC approval or completion"
+                    .to_string();
+                crate::diagnostics::log_warn("privileged", &msg);
+                return Err(AppError::Internal(msg));
             }
 
             if out.exit_code == Some(1223) || out.stderr.contains("UAC_CANCELLED") {
                 let _ = std::fs::remove_file(&temp_file);
+                crate::diagnostics::log_warn(
+                    "privileged",
+                    "Windows UAC authentication was cancelled by user",
+                );
                 return Err(AppError::Cancelled(
                     "Administrator authentication was cancelled".to_string(),
                 ));
@@ -329,37 +362,52 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
                 } else {
                     "unknown error (no diagnostic output from UAC launcher)"
                 };
-                return Err(AppError::Internal(format!(
+                let msg = format!(
                     "Privileged probe exited with status {:?}: {}",
                     out.exit_code, err_detail
-                )));
+                );
+                crate::diagnostics::log_error("privileged", &msg);
+                return Err(AppError::Internal(msg));
             }
 
             let meta = std::fs::symlink_metadata(&temp_file).map_err(|e| {
                 let _ = std::fs::remove_file(&temp_file);
-                AppError::Internal(format!("Failed to stat privileged probe output file: {e}"))
+                let msg = format!("Failed to stat privileged probe output file: {e}");
+                crate::diagnostics::log_error("privileged", &msg);
+                AppError::Internal(msg)
             })?;
             if meta.file_type().is_symlink() || !meta.file_type().is_file() {
                 let _ = std::fs::remove_file(&temp_file);
-                return Err(AppError::Internal(
-                    "Refused to read non-regular or symlinked privileged probe output file"
-                        .to_string(),
-                ));
+                let msg = "Refused to read non-regular or symlinked privileged probe output file"
+                    .to_string();
+                crate::diagnostics::log_error("privileged", &msg);
+                return Err(AppError::Internal(msg));
             }
 
             let raw_json = std::fs::read_to_string(&temp_file).map_err(|e| {
                 let _ = std::fs::remove_file(&temp_file);
-                AppError::Internal(format!("Failed to read privileged probe output file: {e}"))
+                let msg = format!("Failed to read privileged probe output file: {e}");
+                crate::diagnostics::log_error("privileged", &msg);
+                AppError::Internal(msg)
             })?;
             let _ = std::fs::remove_file(&temp_file);
 
             serde_json::from_str::<Vec<ModuleResult>>(raw_json.trim()).map_err(|e| {
-                AppError::Internal(format!("Failed to parse privileged probe output: {e}"))
+                let msg = format!("Failed to parse privileged probe output: {e}");
+                crate::diagnostics::log_error("privileged", &msg);
+                AppError::Internal(msg)
             })?
         }
 
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
+            crate::diagnostics::log_warn(
+                "privileged",
+                &format!(
+                    "one-shot elevation requested on unsupported os={}",
+                    system_info.os_family
+                ),
+            );
             return Err(AppError::Validation(
                 "One-shot elevation is currently supported on Linux and Windows only".to_string(),
             ));
@@ -387,6 +435,17 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
     let score = calculate_score(&final_modules);
     let duration_ms = total_timer.elapsed().as_millis() as u64;
     let completed_at = chrono::Utc::now().to_rfc3339();
+
+    crate::diagnostics::log_info(
+        "privileged",
+        &format!(
+            "combined privileged audit completed in {}ms (modules={}, score={:?}, coverage={}%)",
+            duration_ms,
+            final_modules.len(),
+            score.score,
+            score.coverage_percent
+        ),
+    );
 
     Ok(AuditRun {
         id: Uuid::new_v4().to_string(),

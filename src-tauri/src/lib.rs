@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod diagnostics;
 pub mod engine;
 pub mod error;
 pub mod models;
@@ -23,6 +24,8 @@ pub fn run() {
             let app_data_dir = app.path().app_data_dir().map_err(|e| {
                 std::io::Error::other(format!("Failed to resolve app data directory: {e}"))
             })?;
+
+            crate::diagnostics::init(app_data_dir.clone());
 
             #[cfg(target_os = "android")]
             crate::platform::android::set_app_files_dir(app_data_dir.clone());
@@ -55,6 +58,10 @@ pub fn run() {
             commands::record_external_report_export,
             commands::write_rendered_report_file,
             commands::save_finding_self_check,
+            commands::append_client_log,
+            commands::get_diagnostics_log,
+            commands::export_diagnostics_log,
+            commands::clear_diagnostics_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Byakko Sentinel");

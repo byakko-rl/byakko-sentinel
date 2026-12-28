@@ -200,6 +200,10 @@ impl AuditCheck for SecurityConfigAudit {
                 }
             }
             None => {
+                crate::diagnostics::log_warn(
+                    "win-sec",
+                    "Get-MpComputerStatus returned no data; checking SecurityCenter2 fallback",
+                );
                 let third_party = query_third_party_antivirus();
                 let active_third_party: Vec<&ThirdPartyAntivirus> = third_party
                     .iter()
@@ -527,8 +531,13 @@ fn query_bitlocker_status() -> BitLockerState {
     }
 
     // Fallback: manage-bde -status (works on editions where BitLocker PowerShell cmdlets are absent).
+    crate::diagnostics::log_info(
+        "win-sec",
+        "Get-BitLockerVolume unavailable; falling back to manage-bde -status",
+    );
     let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     let Ok(out) = run_readonly_command(AllowedBinary::WinManageBde, &["-status", &sys_drive]) else {
+        crate::diagnostics::log_warn("win-sec", "manage-bde binary unavailable on this Windows host");
         return BitLockerState::Unavailable;
     };
     parse_manage_bde_output(&out.stdout, &out.stderr, out.exit_code)

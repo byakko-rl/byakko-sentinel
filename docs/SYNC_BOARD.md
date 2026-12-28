@@ -2,7 +2,7 @@
 
 > **Единый центр управления** для всех профильных агентов (Linux, Windows, Android / Android TV).  
 > **Владелец доски**: Основной мозг (`byakko-main`). Профильные мозги **не редактируют** этот файл — отчитываются в своих профильных отчётах.  
-> **Обновлено**: 2026-12-28 (НАРЯД #3 — Исправление замечаний по итогам живого тестирования `v0.5.2`)
+> **Обновлено**: 2026-12-29 (Релиз **`v0.5.3`** — адаптивные шрифты + `uiScale`, фикс Windows UAC, самопроверки на Обзоре Android, единые диагностические логи)
 
 ---
 
@@ -17,100 +17,93 @@
 
 ## 2. Реестр чатов (мозгов)
 
-| Роль | Тег | Conversation ID | Зона ответственности | Профильный отчёт |
-| :--- | :--- | :--- | :--- | :--- |
-| **Основной мозг** | `byakko-main` | `75e9355f-b243-4959-9169-d89b53b119ef` | Все платформы, общие контракты, ревью, Git и релизы | `docs/SYNC_BOARD.md` |
-| **Мозг Linux** | `byakko-linux` | `e9631808-591a-426d-8200-52d2cabe5a8b` | Linux + сейчас: адаптивная типографика и `uiScale` | `docs/LINUX_AUDIT_REPORT.txt` |
-| **Мозг Windows** | `byakko-windows` | `8f6dcb41-7698-4bdc-83f3-c6c982323a02` | Windows + сейчас: критический фикс UAC Deep Audit | `docs/WINDOWS_AUDIT.md` |
-| **Мозг Android** | `byakko-android` | `b38de724-113a-40de-8abe-a1cf5ae90bbc` | Android/TV + сейчас: отражение ручных самопроверок на Обзоре | `docs/ANDROID_AUDIT_REPORT.txt` |
+| Роль | Тег | Conversation ID | Профильный отчёт |
+| :--- | :--- | :--- | :--- |
+| **Основной мозг** | `byakko-main` | `75e9355f-b243-4959-9169-d89b53b119ef` | `docs/SYNC_BOARD.md` |
+| **Мозг Linux** | `byakko-linux` | `e9631808-591a-426d-8200-52d2cabe5a8b` | `docs/LINUX_AUDIT_REPORT.txt` |
+| **Мозг Windows** | `byakko-windows` | `8f6dcb41-7698-4bdc-83f3-c6c982323a02` | `docs/WINDOWS_AUDIT.md` |
+| **Мозг Android** | `byakko-android` | `b38de724-113a-40de-8abe-a1cf5ae90bbc` | `docs/ANDROID_AUDIT_REPORT.txt` |
 
 ---
 
 ## 3. Глобальные инварианты (НЕ НАРУШАТЬ)
 
 - **Строго read-only аудит**: никаких автоизменений настроек ОС, установки пакетов или мутации состояния системы.
-- **Local-first**: никакой телеметрии наружу; автономный HTML-экспорт с XSS-экранированием и строгим CSP (`default-src 'none'; style-src 'unsafe-inline';`).
+- **Local-first и приватность логов**: логи никогда не отправляются автоматически; никогда не логировать пароли, ключи подписи, токены, содержимое `/etc/shadow`; права на файл логов — `0600` на Unix.
 - **Качество кода**: `0` блоков `unsafe` в Rust, `0` предупреждений Clippy (`-D warnings`), `0` ошибок TypeScript (`strict`, `noUncheckedIndexedAccess`).
-- **Локализация**: дефолтный язык UI — `en`, строгий 100% паритет ключей между `src/shared/i18n/locales/en.json` и `ru.json`.
-- **Безопасность секретов**: никогда не выводить, не логировать и не коммитить `updater.key`, `android-release.jks`, `keystore.properties`.
-- **Целостность доказательств**: ручные отметки пользователя (`manualSelfCheck`) хранятся только в `findings.params_json` и никогда не изменяют `technical_evidence`.
+- **Локализация**: дефолтный язык UI — `en`, строгий 100% паритет ключей между `en.json` и `ru.json`.
 
 ---
 
-## 4. НАРЯД #3 — Исправление замечаний живых тестов `v0.5.2` (готовим `v0.5.3`)
+## 4. Готовый общий контракт диагностики (создан `byakko-main`)
 
-### Полевые замечания от пользователей (`Windows 1920×1080`, `Samsung`, `Honor X7c`)
-1. **Шрифты супер мелкие на мониторе `1920×1080`** и приложение не адаптирует размер текста под разрешение экрана / удобство пользователя.
-2. **Windows Deep Audit (Admin / UAC)** при попытке запуска ничего не делает и окно запроса UAC не всплывает.
-3. **Самостоятельные проверки на Android (`manualSelfCheck`)** попадают только в отчёт, а на экране **Обзора (Dashboard)** ничего не меняется.
+Уже скомпилировано и зарегистрировано в ядре:
+- **Rust**: `src-tauri/src/diagnostics/mod.rs` — `diagnostics::log_info(tag, msg)`, `diagnostics::log_warn(tag, msg)`, `diagnostics::log_error(tag, msg)`, `diagnostics::append_event(level, tag, msg)`, `diagnostics::read_diagnostics_bundle()`, `diagnostics::export_diagnostics_log(path)`, `diagnostics::clear_diagnostics_log()`.
+- **IPC-команды** (`lib.rs`, `commands/mod.rs`): `append_client_log`, `get_diagnostics_log`, `export_diagnostics_log`, `clear_diagnostics_log`.
+- **Frontend API** (`src/shared/api/sentinelApi.ts`): `appendClientLog`, `getDiagnosticsLog`, `pickDiagnosticsLogSavePath`, `exportDiagnosticsLog`, `clearDiagnosticsLog`.
+- **Ключи i18n** (`en.json` / `ru.json`, уже добавлены, 100% паритет): `diagnostics.sectionTitle`, `diagnostics.sectionDescription`, `diagnostics.exportButton`, `diagnostics.shareButton`, `diagnostics.clearButton`, `diagnostics.exportedNotice`, `diagnostics.sharedNotice`, `diagnostics.clearedNotice`, `diagnostics.exportError`.
 
 ---
 
-### Мозг Linux (`byakko-linux`) — НАРЯД #3: Адаптивные шрифты и масштаб интерфейса (`UI Scale`)
+## 5. НАРЯД #4 — Подключение диагностических логов на всех 3 ОС (для релиза `v0.5.3`)
+
+### Мозг Linux (`byakko-linux`) — НАРЯД #4: Фронтенд-перехват ошибок + блок логов в Настройках + Linux-логирование
 **Разрешённые файлы (строго без пересечений)**:
-- `src/styles/globals.css`
-- `src/features/settings/SettingsPage.tsx`
 - `src/App.tsx`
-- `src/shared/types/index.ts`
-- `src-tauri/src/models/mod.rs`
-- `src-tauri/src/storage/repository.rs`
-- `src/shared/i18n/locales/en.json` и `src/shared/i18n/locales/ru.json`
+- `src/features/settings/SettingsPage.tsx`
+- `src-tauri/src/platform/linux/*.rs` (при необходимости — логировать сбои/недоступность модулей)
 - `docs/LINUX_AUDIT_REPORT.txt`
-*(НЕ трогать `DashboardPage.tsx`, `FindingCard.tsx`, `ElevatedAuditModal.tsx`, `command_runner.rs`, `privileged.rs`!)*
+*(НЕ трогать `ReportsPage.tsx`, `command_runner.rs`, `privileged.rs`, `en.json`/`ru.json`, `gen/android/`!)*
 
 **Что сделать**:
-- [ ] **Причина мелких шрифтов**: в `src/styles/globals.css` стоит `html { font-size: 13px; }`, что уменьшает весь Tailwind `rem`-масштаб на ~20% (`text-xs` = `9.75px` на 1920×1080!).
-  - Поднять дефолтный базовый размер `html` до комфортного читаемого стандарта (`15px` на обычных экранах, `16px` на `min-width: 1600px` / FullHD+ и `17px` на `min-width: 2200px` / 2K-4K, с сохранением компактной мобильной раскладки на `< 640px`).
-- [ ] **Настройка `uiScale` (сохраняется в SQLite без миграции схемы)**:
-  - Добавить поле `ui_scale` (`uiScale` в JSON/TS) в `AppPreferences` (`models/mod.rs`, `repository.rs`, `types/index.ts`, `App.tsx`) со значениями `"compact"` (`0.9`), `"standard"` (`1.0`, дефолт), `"comfortable"` (`1.12`), `"large"` (`1.25`) + `#[serde(default)]` для обратной совместимости со старыми записями.
-  - Синхронизировать `data-scale` на `<html>` в `App.tsx`, чтобы в `globals.css` множитель масштаба плавно применялся поверх адаптивного базового `font-size`.
-  - Добавить удобный переключатель **Масштаб интерфейса / Interface Scale** в `SettingsPage.tsx` (в секцию Appearance / Внешний вид) с полным паритетом ключей EN/RU.
-- [ ] Добавить unit-тесты в `repository.rs` для сохранения и валидации `ui_scale`, прогнать все проверки (`tsc`, `vite build`, i18n parity, `cargo test`, `clippy -D warnings`) и обновить `docs/LINUX_AUDIT_REPORT.txt`.
+- [ ] **Глобальный перехват ошибок UI (`src/App.tsx`)**:
+  - Подключить `window.addEventListener("error", ...)` и `window.addEventListener("unhandledrejection", ...)` с отправкой в `appendClientLog("ERROR", "ui", ...)` (включая запись текущего `window.innerWidth x window.innerHeight`, `devicePixelRatio` и `uiScale` при старте приложения!).
+  - Логировать в `appendClientLog` ошибки `handleRunAudit`, `handleRunElevatedAudit`, `loadBootstrap` (с уровнем `ERROR` или `WARN` при `CANCELLED`).
+- [ ] **Секция «Диагностические логи» в `SettingsPage.tsx`** (используя готовые ключи `diagnostics.*` и API из `sentinelApi.ts`):
+  - Кнопка **«Выгрузить логи (.txt)»** (`diagnostics.exportButton`): на десктопе вызывает `pickDiagnosticsLogSavePath("byakko-sentinel-logs-YYYYMMDD-HHMMSS.txt")` → `exportDiagnosticsLog(path)` и показывает уведомление с путём; на Android вызывает `getDiagnosticsLog()` → `saveAndroidReportToDownloads(fileName, content, "text/plain")`.
+  - На Android дополнительно показывать кнопку **«Поделиться логами»** (`diagnostics.shareButton`) через `shareAndroidReport(fileName, content, "text/plain")`.
+  - Кнопка **«Очистить логи»** (`diagnostics.clearButton`) → `clearDiagnosticsLog()`.
+- [ ] Прогнать `npx tsc --noEmit`, `npm run build`, `cargo test`, `clippy -D warnings` и обновить `docs/LINUX_AUDIT_REPORT.txt`.
 
 ---
 
-### Мозг Windows (`byakko-windows`) — НАРЯД #3: Критический фикс UAC Deep Audit
+### Мозг Windows (`byakko-windows`) — НАРЯД #4: Подробное логирование `command_runner`, `privileged` (UAC & pkexec) и Windows-модулей
 **Разрешённые файлы (строго без пересечений)**:
-- `src-tauri/src/engine/command_runner.rs` *(только блок `#[cfg(target_os = "windows")]` и тесты)*
-- `src-tauri/src/engine/privileged.rs` *(только блок `#[cfg(target_os = "windows")]` и тесты)*
-- `src-tauri/src/main.rs`
-- `src/shared/ui/ElevatedAuditModal.tsx`
+- `src-tauri/src/engine/command_runner.rs`
+- `src-tauri/src/engine/privileged.rs`
+- `src-tauri/src/platform/windows/*.rs` (при необходимости — логировать сбои PowerShell/BitLocker/Defender)
 - `docs/WINDOWS_AUDIT.md`
-*(НЕ трогать `globals.css`, `SettingsPage.tsx`, `DashboardPage.tsx`, `en.json`/`ru.json`!)*
+*(НЕ трогать `App.tsx`, `SettingsPage.tsx`, `ReportsPage.tsx`, `en.json`/`ru.json`, `gen/android/`!)*
 
 **Что сделать**:
-- [ ] **Диагностика и фикс `run_self_windows_elevated_probe` (`command_runner.rs` + `privileged.rs` + `main.rs`)**:
-  - **Баг #1 (пробел в пути `%LOCALAPPDATA%\Byakko Sentinel\probes\...`)**: в PowerShell 5.1 `Start-Process -ArgumentList @('--privileged-probe-file', $csv, $out)` **НЕ оборачивает в кавычки** аргументы с пробелами! В результате `main.rs` получает `args.len() == 5` вместо `4` и не попадает в ветку `--privileged-probe-file`.
-    - Исправить: формировать корректно закавыченную строку аргументов (`'--privileged-probe-file ' + $csv + ' "' + $out + '"'` с проверкой отсутствия `"` в пути) **и/или** использовать подпапку без пробелов (`ByakkoSentinel\probes`) + в `main.rs` надёжно принимать аргументы.
-  - **Баг #2 (окно UAC не всплывает)**: в `run_self_windows_elevated_probe` убрать конфликтующую комбинацию `-NonInteractive` / `-WindowStyle Hidden` на `Start-Process -Verb RunAs` (сам `byakko-sentinel.exe` уже имеет `windows_subsystem = "windows"`, поэтому консольное окно у него и так не открывается; а `Start-Process -Verb RunAs -Wait -PassThru` без `-WindowStyle Hidden` и без `-NonInteractive` корректно поднимает системный диалог UAC поверх окна приложения). Проверить, нужен ли `CREATE_NO_WINDOW` на внешнем `powershell.exe` или лучше `powershell.exe -NoProfile -WindowStyle Hidden` с `Start-Process -Verb RunAs` без `-WindowStyle Hidden`.
-  - **Баг #3 (тихий сбой без ошибки)**: если `$p -eq $null` или файл результата не создан — явно писать диагностическую ошибку в `stderr` и возвращать ненулевой код выхода, чтобы пользователь видел причину, а не тишину.
-- [ ] **Диагностика и фикс `ElevatedAuditModal.tsx`**:
-  - Сейчас `getPrivilegedAuditPlan().catch(() => setPlan(null))` молча глотает ошибку загрузки плана, из-за чего кнопка запуска остаётся неактивной (`disabled`) без объяснения. Сохранять и отображать ошибку загрузки плана!
-  - Убедиться, что при нажатии «Запустить через UAC» кнопка не остаётся в тихом состоянии и чётко отображает прогресс/ошибку/отмену UAC.
-- [ ] Добавить unit-тесты на формирование/экранирование аргументов UAC с пробелами в пути (`Byakko Sentinel`), прогнать `tsc`, `vite build`, `cargo test`, `clippy -D warnings` и обновить `docs/WINDOWS_AUDIT.md`.
+- [ ] **Логирование в `command_runner.rs`**:
+  - В `run_readonly_command_with_timeout`: при таймауте (`timed_out`), ошибке запуска (`spawn`), или ненулевом коде выхода логировать `crate::diagnostics::log_warn("cmd", ...)` с именем бинарника (без чувствительных аргументов/содержимого файлов), кодом выхода и кратким `stderr` (до 200 символов).
+  - В `run_self_windows_elevated_probe` (и `run_self_privileged_probe` на Linux): логировать старт elevated-пробы (`modules_csv`, путь probe-файла), результат (код выхода, `timed_out`, `UAC_CANCELLED` или точный `stderr`).
+- [ ] **Логирование в `privileged.rs`**:
+  - В `run_combined_privileged_audit`: логировать старт (`os_family`, `is_privileged`, выбранные модули), результат (успех, отмена UAC/pkexec, или ошибка парсинга/чтения JSON-файла) с тегом `"privileged"`.
+- [ ] Прогнать `cargo test`, `cargo clippy --all-targets -- -D warnings` и обновить `docs/WINDOWS_AUDIT.md`.
 
 ---
 
-### Мозг Android (`byakko-android`) — НАРЯД #3: Отражение ручных самопроверок на экране Обзора
+### Мозг Android (`byakko-android`) — НАРЯД #4: Логирование Kotlin-моста + кнопка выгрузки/шеринга логов в «Отчётах»
 **Разрешённые файлы (строго без пересечений)**:
-- `src/shared/ui/androidSelfCheck.ts`
-- `src/shared/ui/AndroidSelfCheckPanel.tsx`
-- `src/features/dashboard/DashboardPage.tsx`
-- `src/shared/ui/FindingCard.tsx`
+- `src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt`
+- `src-tauri/src/platform/android/mod.rs` (при необходимости — подмешивать Kotlin-лог или логировать ошибки чтения телеметрии)
+- `src/features/reports/ReportsPage.tsx`
 - `docs/ANDROID_AUDIT_REPORT.txt`
-*(НЕ трогать `globals.css`, `SettingsPage.tsx`, `en.json`/`ru.json` — чтобы не конфликтовать с Linux-мозгом, локализованные RU/EN подписи для ручного бейджа можно держать в `androidSelfCheck.ts` по `locale === "ru"`!)*
+*(НЕ трогать `App.tsx`, `SettingsPage.tsx`, `command_runner.rs`, `privileged.rs`, `en.json`/`ru.json`!)*
 
 **Что сделать**:
-- [ ] **Мгновенное отражение `manualSelfCheck` на экране Обзора (`DashboardPage.tsx`) и в карточках (`FindingCard.tsx`)**:
-  - Добавить хелпер в `androidSelfCheck.ts` (например, `resolveManualSelfCheck(finding, locale)`), который по `finding.params?.manualSelfCheck.optionId` возвращает выбранный вариант (`tone: "safe" | "warn" | "high"`, короткий бейдж для списка: например `✓ Вручную: OK` / `⚠ Вручную: Риск` / `✕ Вручную: Высокий риск` на RU и EN).
-  - В списке находок на **Обзоре (`DashboardPage.tsx`)** и в **`FindingCard.tsx`**: если для `inconclusive`-находки пользователь выбрал вариант самопроверки, показывать цветной бейдж ручного вердикта вместо серого «Неопределённо / Inconclusive» (и обновлять индикатор прямо в момент клика без перезагрузки экрана!).
-  - В **матрице модулей `2×4`** и в **верхней ленте телеметрии** на Обзоре: учитывать ручные проверки (если все `inconclusive` в модуле проверены вручную как `safe` — карточка модуля визуально показывает зелёный/проверенный статус с пометкой ручной проверки; если выбран `warn`/`high` — подсвечивать соответствующим цветом; в счётчике «Неопределённо / Inconclusive» уменьшать число непроверенных или показывать сколько проверено вручную).
-  - **Инвариант**: `technical_evidence` не изменяется, исходный `finding.status` в БД не ломается, ручная проверка явно отличима от автоматической.
+- [ ] **Логирование в `AndroidAuditBridge.kt`**:
+  - Записывать ключевые ошибки и сбои (исключения при сборе SDK-телеметрии, ошибки `MediaStore.Downloads`, ошибки `FileProvider` Share, ошибки `openSystemSettings`) в локальный файл `filesDir/diagnostics.log` в том же формате `[YYYY-MM-DDTHH:MM:SSZ] [WARN|ERROR] [android-bridge] ...` (с ограничением длины сообщения и без чувствительных данных).
+- [ ] **Отдельная кнопка выгрузки логов в `ReportsPage.tsx`** (используя готовые ключи `diagnostics.*` и API из `sentinelApi.ts`):
+  - В шапке экрана «Отчёты и история» (аккуратная компактная панель/кнопки, не ломающая мобильную верстку Honor/Samsung и Android TV D-pad!) добавить кнопку **«Выгрузить логи (.txt)»** (`diagnostics.exportButton`) и на Android рядом **«Поделиться логами»** (`diagnostics.shareButton`), чтобы юзер мог забрать логи прямо рядом с отчётами в один клик (и показывать краткий статус сохранения/ошибки).
 - [ ] Прогнать `npx tsc --noEmit && npm run build`, `cargo test`, `clippy -D warnings` и обновить `docs/ANDROID_AUDIT_REPORT.txt`.
 
 ---
 
-## 5. Журнал синхронизации
+## 6. Журнал синхронизации
 
-- **2026-12-28 (`byakko-main`)**: Опубликован и полностью подписан релиз **`v0.5.2`** (Linux `.deb`, Windows `.exe`, Android universal `.apk` + `latest.json`, загружены `ANDROID_KEYSTORE_*` в GitHub Secrets).
-- **2026-12-28 (`byakko-main`)**: Проведена диагностика 3 замечаний с живых тестов `v0.5.2` (мелкие шрифты на 1920×1080 из-за `html { font-size: 13px }`, неработающий UAC на Windows из-за незакавыченного пути с пробелом `Byakko Sentinel` + `-WindowStyle Hidden`/`-NonInteractive`, отсутствие отображения `manualSelfCheck` на экране Обзора Android). Выписан **НАРЯД #3** со строгим разделением файлов.
+- **2026-12-28 (`byakko-main`)**: Опубликован и полностью подписан релиз `v0.5.2` (все 3 ОС + загружены `ANDROID_KEYSTORE_*` в GitHub Secrets).
+- **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #3** (`29dd875` локально: `72/72` тестов, `288/288` ключей, `0` Clippy). Создан единый контракт `src-tauri/src/diagnostics/mod.rs` + 4 IPC-команды + ключи `diagnostics.*`. Выписан **НАРЯД #4** со строгим разделением файлов для всех 3 платформ.
+- **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #4** (все 3 мозга без конфликтов: `tsc`, `vite build`, i18n `297/297`, `cargo test` `74/74`, `clippy -D warnings`, `0 unsafe`). Версия поднята до **`v0.5.3`** (`versionCode 5003`), запущен авто-релиз CI для всех 3 ОС.

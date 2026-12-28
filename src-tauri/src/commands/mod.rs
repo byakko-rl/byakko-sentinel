@@ -265,3 +265,40 @@ pub fn write_rendered_report_file(
     db.record_report_export(&record)?;
     Ok(record)
 }
+
+#[tauri::command]
+pub fn append_client_log(level: String, tag: String, message: String) -> AppResult<()> {
+    crate::diagnostics::append_event(&level, &tag, &message);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_diagnostics_log() -> AppResult<String> {
+    crate::diagnostics::read_diagnostics_bundle()
+}
+
+#[tauri::command]
+pub fn export_diagnostics_log(
+    destination_path: String,
+    db: State<'_, Database>,
+) -> AppResult<String> {
+    let trimmed = destination_path.trim();
+    let target = if trimmed.is_empty() || trimmed == "auto" {
+        let base_dir = db
+            .path()
+            .parent()
+            .ok_or_else(|| AppError::Internal("Database directory not found".to_string()))?
+            .join("exports");
+        let ts = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+        base_dir.join(format!("byakko-sentinel-logs-{ts}.txt"))
+    } else {
+        PathBuf::from(trimmed)
+    };
+    let (saved_path, _) = crate::diagnostics::export_diagnostics_log(&target)?;
+    Ok(saved_path)
+}
+
+#[tauri::command]
+pub fn clear_diagnostics_log() -> AppResult<()> {
+    crate::diagnostics::clear_diagnostics_log()
+}

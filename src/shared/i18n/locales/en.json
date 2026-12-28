@@ -366,5 +366,16 @@
       "security_config": "Verify BitLocker / Device Encryption status (`manage-bde -status`) and Windows Defender posture.",
       "ssh": "Read protected Windows OpenSSH Server configuration (`%ProgramData%\\ssh\\sshd_config`)."
     }
+  },
+  "diagnostics": {
+    "sectionTitle": "Diagnostic Logs",
+    "sectionDescription": "Local ring-buffered application log (max 512 KB, private permissions) recording audit errors, elevation failures, and UI crashes. Never sent automatically.",
+    "exportButton": "Save Logs (.txt)",
+    "shareButton": "Share Logs",
+    "clearButton": "Clear Logs",
+    "exportedNotice": "Diagnostic logs saved",
+    "sharedNotice": "Share sheet opened for diagnostic logs",
+    "clearedNotice": "Diagnostic logs cleared",
+    "exportError": "Failed to export diagnostic logs"
   }
 }

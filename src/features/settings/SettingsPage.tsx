@@ -2,15 +2,23 @@ import { useEffect, useState } from "react";
 import {
   Check,
   Download,
+  FileText,
   FolderOpen,
   KeyRound,
   Loader2,
   RefreshCw,
+  Share2,
+  Trash2,
 } from "lucide-react";
 import type { Update } from "@tauri-apps/plugin-updater";
 import {
   checkForAppUpdate,
+  clearDiagnosticsLog,
+  exportDiagnosticsLog,
+  getAndroidBridge,
+  getDiagnosticsLog,
   openStorageDirectory,
+  pickDiagnosticsLogSavePath,
   relaunchApp,
 } from "@/shared/api/sentinelApi";
 import { LOCALE_OPTIONS, useI18n } from "@/shared/i18n";
@@ -60,6 +68,20 @@ const UI_SCALE_OPTIONS: Array<{ id: UiScale; percent: string }> = [
   { id: "large", percent: "125%" },
 ];
 
+function buildDiagnosticsFileName(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `byakko-sentinel-logs-${stamp}.txt`;
+}
+
+function formatErr(err: unknown): string {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
 export function SettingsPage({
   preferences,
   storageStats,
@@ -77,6 +99,9 @@ export function SettingsPage({
   const [savedNotice, setSavedNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagNotice, setDiagNotice] = useState<string | null>(null);
+  const [diagError, setDiagError] = useState<string | null>(null);
   const [updateState, setUpdateState] = useState<UpdateCheckState>({
     kind: "idle",
   });
@@ -160,11 +185,95 @@ export function SettingsPage({
     try {
       await openStorageDirectory();
     } catch (err) {
-      const msg =
-        typeof err === "object" && err !== null && "message" in err
-          ? String((err as { message: unknown }).message)
-          : String(err);
-      setFolderError(msg);
+      setFolderError(formatErr(err));
+    }
+  }
+
+  async function handleExportDiagnostics() {
+    if (!canUseDesktopRuntime) return;
+    setDiagBusy(true);
+    setDiagNotice(null);
+    setDiagError(null);
+    try {
+      const fileName = buildDiagnosticsFileName();
+      if (isAndroid) {
+        const content = await getDiagnosticsLog();
+        const bridge = getAndroidBridge();
+        if (bridge?.saveReportToDownloads) {
+          const raw = bridge.saveReportToDownloads(
+            fileName,
+            "text/plain",
+            content,
+          );
+          const parsed = JSON.parse(raw) as {
+            ok: boolean;
+            path?: string;
+            error?: string;
+          };
+          if (!parsed.ok) {
+            throw new Error(parsed.error ?? t("diagnostics.exportError"));
+          }
+          setDiagNotice(
+            `${t("diagnostics.exportedNotice")}: ${parsed.path ?? fileName}`,
+          );
+          return;
+        }
+        const savedPath = await exportDiagnosticsLog("auto");
+        setDiagNotice(`${t("diagnostics.exportedNotice")}: ${savedPath}`);
+        return;
+      }
+
+      const destination = await pickDiagnosticsLogSavePath(fileName);
+      if (!destination) return;
+      const savedPath = await exportDiagnosticsLog(destination);
+      setDiagNotice(`${t("diagnostics.exportedNotice")}: ${savedPath}`);
+    } catch (err) {
+      setDiagError(`${t("diagnostics.exportError")}: ${formatErr(err)}`);
+    } finally {
+      setDiagBusy(false);
+    }
+  }
+
+  async function handleShareDiagnostics() {
+    if (!canUseDesktopRuntime) return;
+    setDiagBusy(true);
+    setDiagNotice(null);
+    setDiagError(null);
+    try {
+      const bridge = getAndroidBridge();
+      if (!bridge?.shareReport) {
+        throw new Error("Android Share bridge is not available");
+      }
+      const content = await getDiagnosticsLog();
+      const raw = bridge.shareReport(
+        buildDiagnosticsFileName(),
+        "text/plain",
+        content,
+      );
+      const parsed = JSON.parse(raw) as { ok: boolean; error?: string };
+      if (!parsed.ok) {
+        throw new Error(parsed.error ?? t("diagnostics.exportError"));
+      }
+      setDiagNotice(t("diagnostics.sharedNotice"));
+    } catch (err) {
+      setDiagError(`${t("diagnostics.exportError")}: ${formatErr(err)}`);
+    } finally {
+      setDiagBusy(false);
+    }
+  }
+
+  async function handleClearDiagnostics() {
+    if (!canUseDesktopRuntime) return;
+    setDiagBusy(true);
+    setDiagNotice(null);
+    setDiagError(null);
+    try {
+      await clearDiagnosticsLog();
+      setDiagNotice(t("diagnostics.clearedNotice"));
+    } catch (err) {
+      setDiagError(formatErr(err));
+    } finally {
+      setDiagBusy(false);
     }
   }
 
@@ -721,7 +830,72 @@ export function SettingsPage({
           </section>
           )}
 
-          {/* 5. Privacy Guarantees */}
+          {/* 5. Diagnostic Logs */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("diagnostics.sectionTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("diagnostics.sectionDescription")}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canUseDesktopRuntime || diagBusy}
+                  onClick={() => void handleExportDiagnostics()}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                >
+                  {diagBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                  )}
+                  <span>{t("diagnostics.exportButton")}</span>
+                </button>
+
+                {isAndroid && (
+                  <button
+                    type="button"
+                    disabled={!canUseDesktopRuntime || diagBusy}
+                    onClick={() => void handleShareDiagnostics()}
+                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-accent)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>{t("diagnostics.shareButton")}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!canUseDesktopRuntime || diagBusy}
+                  onClick={() => void handleClearDiagnostics()}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-secondary)] hover:border-[var(--byakko-error-border)] hover:bg-[var(--byakko-error-soft)] hover:text-[var(--byakko-error)] disabled:opacity-45 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>{t("diagnostics.clearButton")}</span>
+                </button>
+              </div>
+
+              {diagNotice && (
+                <div className="rounded-[5px] border border-[var(--byakko-success-border)] bg-[var(--byakko-success-soft)] px-3 py-2 text-xs text-[var(--byakko-success)] break-all flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0" />
+                  <span>{diagNotice}</span>
+                </div>
+              )}
+
+              {diagError && (
+                <div className="rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-3 py-2 text-xs text-[var(--byakko-error)] break-all">
+                  {diagError}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 6. Privacy Guarantees */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
               <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">

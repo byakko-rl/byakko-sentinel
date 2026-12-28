@@ -204,7 +204,16 @@ pub fn run_readonly_command_with_timeout(
     configure_sanitized_env(&mut cmd);
     configure_no_window(&mut cmd);
 
-    let mut child = cmd.spawn()?;
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            crate::diagnostics::log_warn(
+                "cmd",
+                &format!("spawn failed for {binary:?}: {err}"),
+            );
+            return Err(err.into());
+        }
+    };
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
@@ -241,10 +250,35 @@ pub fn run_readonly_command_with_timeout(
         .join()
         .unwrap_or_else(|_| (Vec::new(), false));
 
+    let stdout_str = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr_str = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let elapsed_ms = start.elapsed().as_millis();
+
+    if timed_out {
+        crate::diagnostics::log_warn(
+            "cmd",
+            &format!(
+                "{binary:?} timed out after {}ms (limit {}ms)",
+                elapsed_ms,
+                timeout.as_millis()
+            ),
+        );
+    } else if exit_code != Some(0) {
+        crate::diagnostics::log_warn(
+            "cmd",
+            &format!(
+                "{binary:?} exited with {:?} in {}ms; stderr='{}'",
+                exit_code,
+                elapsed_ms,
+                snippet_for_log(&stderr_str, 200)
+            ),
+        );
+    }
+
     Ok(CommandOutput {
         exit_code,
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        stdout: stdout_str,
+        stderr: stderr_str,
         timed_out,
         truncated: stdout_trunc || stderr_trunc,
     })
@@ -418,7 +452,24 @@ pub fn run_self_windows_elevated_probe(
         .env("BYAKKO_PROBE_ARGS", &arg_list)
         .env("BYAKKO_PROBE_OUT", output_path);
 
-    let mut child = cmd.spawn()?;
+    crate::diagnostics::log_info(
+        "uac",
+        &format!(
+            "starting Windows UAC elevated probe: modules=[{modules_csv}], out={}",
+            output_path.display()
+        ),
+    );
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            crate::diagnostics::log_error(
+                "uac",
+                &format!("failed to spawn PowerShell UAC launcher: {err}"),
+            );
+            return Err(err.into());
+        }
+    };
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
@@ -454,13 +505,65 @@ pub fn run_self_windows_elevated_probe(
         .join()
         .unwrap_or_else(|_| (Vec::new(), false));
 
+    let stdout_str = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr_str = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let elapsed_ms = start.elapsed().as_millis();
+
+    if timed_out {
+        crate::diagnostics::log_warn(
+            "uac",
+            &format!("Windows UAC probe timed out after {}ms", elapsed_ms),
+        );
+    } else if exit_code == Some(1223) || stderr_str.contains("UAC_CANCELLED") {
+        crate::diagnostics::log_warn(
+            "uac",
+            &format!(
+                "Windows UAC prompt cancelled by user (exit={:?}, elapsed={}ms)",
+                exit_code, elapsed_ms
+            ),
+        );
+    } else if exit_code != Some(0) {
+        crate::diagnostics::log_error(
+            "uac",
+            &format!(
+                "Windows UAC probe failed (exit={:?}, elapsed={}ms): stderr='{}'",
+                exit_code,
+                elapsed_ms,
+                snippet_for_log(&stderr_str, 200)
+            ),
+        );
+    } else {
+        crate::diagnostics::log_info(
+            "uac",
+            &format!("Windows UAC probe succeeded in {}ms", elapsed_ms),
+        );
+    }
+
     Ok(CommandOutput {
         exit_code,
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        stdout: stdout_str,
+        stderr: stderr_str,
         timed_out,
         truncated: stdout_trunc || stderr_trunc,
     })
+}
+
+fn snippet_for_log(text: &str, max_chars: usize) -> String {
+    let compact: String = text
+        .chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\t' => ' ',
+            other => other,
+        })
+        .collect();
+    let trimmed = compact.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut s: String = trimmed.chars().take(max_chars).collect();
+        s.push_str("...");
+        s
+    }
 }
 
 fn read_capped<R: Read>(stream: Option<R>, cap: usize) -> (Vec<u8>, bool) {
@@ -590,7 +693,18 @@ pub fn run_self_privileged_probe(
         }
     }
 
-    let mut child = cmd.spawn()?;
+    crate::diagnostics::log_info(
+        "pkexec",
+        &format!("starting Linux pkexec elevated probe: modules=[{modules_csv}]"),
+    );
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            crate::diagnostics::log_error("pkexec", &format!("failed to spawn pkexec: {err}"));
+            return Err(err.into());
+        }
+    };
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
 
@@ -626,10 +740,44 @@ pub fn run_self_privileged_probe(
         .join()
         .unwrap_or_else(|_| (Vec::new(), false));
 
+    let stdout_str = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr_str = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let elapsed_ms = start.elapsed().as_millis();
+
+    if timed_out {
+        crate::diagnostics::log_warn(
+            "pkexec",
+            &format!("Linux pkexec probe timed out after {}ms", elapsed_ms),
+        );
+    } else if matches!(exit_code, Some(126) | Some(127)) {
+        crate::diagnostics::log_warn(
+            "pkexec",
+            &format!(
+                "Linux pkexec authentication cancelled/dismissed (exit={:?}, elapsed={}ms)",
+                exit_code, elapsed_ms
+            ),
+        );
+    } else if exit_code != Some(0) {
+        crate::diagnostics::log_error(
+            "pkexec",
+            &format!(
+                "Linux pkexec probe failed (exit={:?}, elapsed={}ms): stderr='{}'",
+                exit_code,
+                elapsed_ms,
+                snippet_for_log(&stderr_str, 200)
+            ),
+        );
+    } else {
+        crate::diagnostics::log_info(
+            "pkexec",
+            &format!("Linux pkexec probe succeeded in {}ms", elapsed_ms),
+        );
+    }
+
     Ok(CommandOutput {
         exit_code,
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        stdout: stdout_str,
+        stderr: stderr_str,
         timed_out,
         truncated: stdout_trunc || stderr_trunc,
     })
