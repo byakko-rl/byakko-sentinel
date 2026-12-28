@@ -383,4 +383,73 @@ Rust-процесса блокируется SELinux-политикой Android 
      антивирусов для Windows Defender, локаль-независимый `Get-BitLockerVolume`,
      Windows-специфичные строки UI).
    - Пересобрать и прикрепить Linux (.deb) и Windows (.exe) артефакты к v0.5.1.
+
+================================================================================
+11. НАРЯД #3 — ОТРАЖЕНИЕ РУЧНЫХ САМОПРОВЕРОК НА ОБЗОРЕ (ПОДГОТОВКА v0.5.3)
+================================================================================
+Дата: 2026-12-28
+Задача: устранить замечание полевого тестирования v0.5.2 (Honor X7c / Samsung) —
+выбранный пользователем вариант самостоятельной проверки (`manualSelfCheck`)
+должен мгновенно отражаться на экране Обзора (`DashboardPage.tsx`) и в карточках
+(`FindingCard.tsx`), не изменяя `technical_evidence` и исходный `finding.status`
+в БД.
+
+Изменённые файлы (строго по списку разрешённых файлов НАРЯДА #3):
+  - src/shared/ui/androidSelfCheck.ts
+  - src/shared/ui/AndroidSelfCheckPanel.tsx
+  - src/features/dashboard/DashboardPage.tsx
+  - src/shared/ui/FindingCard.tsx
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (Файлы `en.json`, `ru.json`, `globals.css`, `SettingsPage.tsx`, `SYNC_BOARD.md`
+  не изменялись.)
+
+Что реализовано:
+1. `androidSelfCheck.ts`:
+   - Добавлен единый ридер `readSavedSelfCheckOptionId(finding)`.
+   - Добавлен хелпер `resolveManualSelfCheck(finding, locale, overrideOptionId?)`:
+     возвращает `tone` (`safe` / `warn` / `high`), `badgeTone` (`success` /
+     `warning` / `danger`), `dotClass` и локализованный бейдж по `locale === "ru"`
+     (`✓ Вручную: OK` / `⚠ Вручную: Риск` / `✕ Вручную: Высокий риск` на RU;
+     `✓ Manual: OK` / `⚠ Manual: Risk` / `✕ Manual: High risk` на EN).
+   - Добавлены RU/EN форматтеры для матрицы модулей (`formatManualModuleStatus`)
+     и ленты телеметрии (`formatManualTelemetryNote`).
+
+2. `AndroidSelfCheckPanel.tsx`:
+   - Переведён на общий `readSavedSelfCheckOptionId`.
+   - Добавлен коллбэк `onOptionSelected(findingId, optionId)`, вызываемый
+     синхронно прямо в момент клика до `await saveFindingSelfCheck(...)` для
+     мгновенного оптимистичного отклика UI (с последующей синхронизацией через
+     `onAuditUpdated` из SQLite).
+
+3. `DashboardPage.tsx`:
+   - Подключено оптимистичное состояние `optimisticSelfChecks` (сброс при смене
+     `latestAudit.id`) и мемоизированная карта `manualCheckMap`.
+   - Список находок: для `inconclusive`-находки с выбранным вариантом
+     самопроверки отображается цветной бейдж ручного вердикта и цветная точка
+     вместо серого «Неопределённо / Inconclusive»; ширина колонки бейджа на
+     `sm+` расширена до `minmax(124px,auto)` для исключения наложения текста.
+   - Инспектор находки (правая панель / мобильная шторка): статус-бейдж в шапке
+     также мгновенно переключается на цветной бейдж ручной проверки;
+     `technical_evidence` остаётся строго неизменным.
+   - Матрица модулей `2×4`: учитывает ручные проверки — если все `inconclusive`
+     в модуле подтверждены как `safe` (и нет авто-ошибок), точка и подпись
+     модуля становятся зелёными (`✓ Проверено вручную` / `✓ Manually verified`);
+     при выборе `warn` / `high` модуль подсвечивается жёлтым / красным.
+   - Верхняя лента телеметрии: учитывает ручные `high` / `warn`, уменьшает
+     счётчик непроверенных `inconclusive` и показывает рядом компактную пометку
+     `(вручную: N)` / `(N manual)`.
+
+4. `FindingCard.tsx`:
+   - Подключено локальное оптимистичное состояние `optimisticOptionId` и
+     `resolveManualSelfCheck`: бейдж статуса карточки мгновенно меняется на
+     цветной ручной вердикт без перезагрузки экрана.
+
+Результаты проверок (НАРЯД #3):
+- TypeScript (`npx tsc --noEmit`):             PASS (0 ошибок)
+- Vite production build (`npm run build`):     PASS (1615 модулей)
+- i18n parity (`en.json` vs `ru.json`):        PASS (288 / 288 ключей, 0 расхождений)
+- Rust tests (`cargo test`):                   PASS (72 / 72 unit + 1 / 1 integration)
+- Rust Clippy (`--all-targets -- -D warnings`):PASS (0 предупреждений)
+- Инварианты: `technical_evidence` не изменяется, `finding.status` в БД не
+  ломается, ручная проверка визуально отличима от автоматической.
 ================================================================================

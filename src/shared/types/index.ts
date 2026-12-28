@@ -33,6 +33,8 @@ export type ThemeConcept =
 
 export type ThemeMode = "dark" | "light";
 
+export type UiScale = "compact" | "standard" | "comfortable" | "large";
+
 export type NavigationSection = "dashboard" | "audit" | "reports" | "settings";
 
 export interface Finding {
@@ -128,6 +130,7 @@ export interface AppPreferences {
   autoCheckUpdates: boolean;
   themeConcept: ThemeConcept;
   themeMode: ThemeMode;
+  uiScale: UiScale;
 }
 
 export interface StorageStats {

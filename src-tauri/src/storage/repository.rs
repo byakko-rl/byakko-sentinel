@@ -18,6 +18,7 @@ pub const SUPPORTED_THEME_CONCEPTS: &[&str] = &[
     "byakko-ink",
 ];
 pub const SUPPORTED_THEME_MODES: &[&str] = &["dark", "light"];
+pub const SUPPORTED_UI_SCALES: &[&str] = &["compact", "standard", "comfortable", "large"];
 
 impl Database {
     pub fn get_preferences(&self) -> AppResult<AppPreferences> {
@@ -60,6 +61,9 @@ impl Database {
                     "theme_mode" if SUPPORTED_THEME_MODES.contains(&value.as_str()) => {
                         prefs.theme_mode = value;
                     }
+                    "ui_scale" if SUPPORTED_UI_SCALES.contains(&value.as_str()) => {
+                        prefs.ui_scale = value;
+                    }
                     _ => {}
                 }
             }
@@ -91,6 +95,7 @@ impl Database {
                 ),
                 ("theme_concept", prefs.theme_concept.clone()),
                 ("theme_mode", prefs.theme_mode.clone()),
+                ("ui_scale", prefs.ui_scale.clone()),
             ];
 
             for (key, value) in entries {
@@ -622,6 +627,13 @@ pub fn validate_preferences(prefs: &AppPreferences) -> AppResult<()> {
             SUPPORTED_THEME_MODES.join(", ")
         )));
     }
+    if !SUPPORTED_UI_SCALES.contains(&prefs.ui_scale.as_str()) {
+        return Err(AppError::Validation(format!(
+            "Unsupported ui_scale '{}'. Allowed values: {}",
+            prefs.ui_scale,
+            SUPPORTED_UI_SCALES.join(", ")
+        )));
+    }
     Ok(())
 }
 
@@ -645,6 +657,7 @@ mod tests {
         assert_eq!(prefs.language, "en");
         assert!(!prefs.auto_expand_evidence);
         assert_eq!(prefs.history_retention_days, 90);
+        assert_eq!(prefs.ui_scale, "standard");
     }
 
     #[test]
@@ -657,12 +670,42 @@ mod tests {
             auto_check_updates: true,
             theme_concept: "arctic-neutral".to_string(),
             theme_mode: "light".to_string(),
+            ui_scale: "comfortable".to_string(),
         };
 
         db.update_preferences(&updated)
             .expect("update preferences");
         let reloaded = db.get_preferences().expect("reload preferences");
         assert_eq!(reloaded, updated);
+    }
+
+    #[test]
+    fn persists_and_validates_ui_scale_preferences() {
+        let (_dir, db) = test_db();
+
+        for scale in SUPPORTED_UI_SCALES {
+            let next = AppPreferences {
+                ui_scale: (*scale).to_string(),
+                ..AppPreferences::default()
+            };
+            db.update_preferences(&next)
+                .expect("valid ui_scale should persist");
+            let reloaded = db.get_preferences().expect("reload preferences");
+            assert_eq!(reloaded.ui_scale, *scale);
+        }
+
+        let bad_scale = AppPreferences {
+            ui_scale: "huge".to_string(),
+            ..AppPreferences::default()
+        };
+        assert!(db.update_preferences(&bad_scale).is_err());
+
+        // Legacy JSON payloads without uiScale must deserialize cleanly to "standard"
+        let legacy: AppPreferences = serde_json::from_str(
+            r#"{"language":"en","autoExpandEvidence":false,"historyRetentionDays":90}"#,
+        )
+        .expect("legacy preferences deserialize");
+        assert_eq!(legacy.ui_scale, "standard");
     }
 
     #[test]

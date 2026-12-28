@@ -23,6 +23,12 @@ import type {
   StorageStats,
 } from "@/shared/types";
 import { AndroidSelfCheckPanel } from "@/shared/ui/AndroidSelfCheckPanel";
+import {
+  formatManualModuleStatus,
+  formatManualTelemetryNote,
+  resolveManualSelfCheck,
+  type ResolvedManualSelfCheck,
+} from "@/shared/ui/androidSelfCheck";
 import { useBackHandler } from "@/shared/ui/backNavigation";
 import { Badge } from "@/shared/ui/Primitives";
 import { DarkSelect, InlineCodeText } from "@/shared/ui/Controls";
@@ -58,9 +64,14 @@ interface DashboardPageProps {
   onAuditUpdated?: (audit: AuditRun) => void;
 }
 
-function statusDotClass(finding: Finding): string {
+function statusDotClass(
+  finding: Finding,
+  manualCheck?: ResolvedManualSelfCheck | null,
+): string {
   if (finding.status === "pass") return "bg-[var(--byakko-success)]";
-  if (finding.status === "inconclusive") return "bg-[var(--byakko-text-muted)]";
+  if (finding.status === "inconclusive") {
+    return manualCheck ? manualCheck.dotClass : "bg-[var(--byakko-text-muted)]";
+  }
   if (finding.severity === "critical" || finding.severity === "high") {
     return "bg-[var(--byakko-error)]";
   }
@@ -97,9 +108,16 @@ export function DashboardPage({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [optimisticSelfChecks, setOptimisticSelfChecks] = useState<
+    Record<string, string>
+  >({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const isAndroid = sys?.osFamily === "android";
   const isWindows = sys?.osFamily === "windows";
+
+  useEffect(() => {
+    setOptimisticSelfChecks({});
+  }, [latestAudit?.id]);
 
   useBackHandler(mobileDetailOpen, () => setMobileDetailOpen(false));
 
@@ -126,6 +144,21 @@ export function DashboardPage({
     if (!latestAudit) return [];
     return sortFindingsByPriority(latestAudit.modules.flatMap((m) => m.findings));
   }, [latestAudit]);
+
+  const manualCheckMap = useMemo(() => {
+    const map = new Map<string, ResolvedManualSelfCheck>();
+    for (const f of allFindings) {
+      const resolved = resolveManualSelfCheck(
+        f,
+        locale,
+        optimisticSelfChecks[f.id],
+      );
+      if (resolved) {
+        map.set(f.id, resolved);
+      }
+    }
+    return map;
+  }, [allFindings, locale, optimisticSelfChecks]);
 
   const moduleMap = useMemo(
     () => new Map((latestAudit?.modules ?? []).map((m) => [m.module, m])),
@@ -184,9 +217,31 @@ export function DashboardPage({
     [selectedFinding, locale],
   );
 
-  const critHigh = score ? score.criticalCount + score.highCount : 0;
-  const warnCount = score ? score.mediumCount + score.lowCount : 0;
-  const inconclusiveCount = score ? score.inconclusiveCount : 0;
+  const selectedManualCheck = selectedFinding
+    ? (manualCheckMap.get(selectedFinding.id) ?? null)
+    : null;
+
+  const manualSummary = useMemo(() => {
+    let safe = 0;
+    let warn = 0;
+    let high = 0;
+    for (const check of manualCheckMap.values()) {
+      if (check.tone === "safe") safe += 1;
+      else if (check.tone === "warn") warn += 1;
+      else high += 1;
+    }
+    return { safe, warn, high, total: safe + warn + high };
+  }, [manualCheckMap]);
+
+  const critHigh = score
+    ? score.criticalCount + score.highCount + manualSummary.high
+    : 0;
+  const warnCount = score
+    ? score.mediumCount + score.lowCount + manualSummary.warn
+    : 0;
+  const inconclusiveCount = score
+    ? Math.max(0, score.inconclusiveCount - manualSummary.total)
+    : 0;
 
   function handleResetFilters() {
     setScope("priority");
@@ -290,6 +345,11 @@ export function DashboardPage({
               <strong className="tabular-nums text-[var(--byakko-text-primary)]">
                 {score ? inconclusiveCount : "—"}
               </strong>
+              {score && manualSummary.total > 0 && (
+                <span className="ml-1.5 font-mono text-[11px] text-[var(--byakko-success)]">
+                  {formatManualTelemetryNote(manualSummary.total, locale)}
+                </span>
+              )}
             </span>
           </div>
         </div>
@@ -439,6 +499,7 @@ export function DashboardPage({
                 {filteredFindings.map((finding) => {
                   const loc = localizeFinding(finding, locale);
                   const isSelected = finding.id === selectedId;
+                  const manualCheck = manualCheckMap.get(finding.id) ?? null;
                   return (
                     <div
                       key={finding.id}
@@ -455,7 +516,7 @@ export function DashboardPage({
                           setMobileDetailOpen(true);
                         }
                       }}
-                      className={`flex flex-col gap-1.5 sm:grid sm:grid-cols-[124px_1fr] xl:grid-cols-[124px_1fr_auto] sm:items-center sm:gap-3 border-b border-[var(--byakko-border)] px-4 sm:px-5 py-2.5 cursor-pointer transition-colors ${
+                      className={`flex flex-col gap-1.5 sm:grid sm:grid-cols-[minmax(124px,auto)_1fr] xl:grid-cols-[minmax(124px,auto)_1fr_auto] sm:items-center sm:gap-3 border-b border-[var(--byakko-border)] px-4 sm:px-5 py-2.5 cursor-pointer transition-colors ${
                         isSelected
                           ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
                           : "hover:bg-[var(--byakko-surface-hover)]"
@@ -467,18 +528,22 @@ export function DashboardPage({
                             finding.status === "pass"
                               ? "success"
                               : finding.status === "inconclusive"
-                                ? "neutral"
+                                ? manualCheck
+                                  ? manualCheck.badgeTone
+                                  : "neutral"
                                 : severityTone(finding.severity)
                           }
                         >
                           <span
-                            className={`h-[6px] w-[6px] shrink-0 rounded-full ${statusDotClass(finding)}`}
+                            className={`h-[6px] w-[6px] shrink-0 rounded-full ${statusDotClass(finding, manualCheck)}`}
                           />
                           <span>
                             {finding.status === "pass"
                               ? t("findingStatus.pass")
                               : finding.status === "inconclusive"
-                                ? t("findingStatus.inconclusive")
+                                ? manualCheck
+                                  ? manualCheck.shortBadge
+                                  : t("findingStatus.inconclusive")
                                 : t(`severity.${finding.severity}`)}
                           </span>
                         </Badge>
@@ -516,11 +581,50 @@ export function DashboardPage({
               {MODULE_LIST.map((modId, idx) => {
                 const mod = moduleMap.get(modId);
                 const isActiveFilter = moduleFilter === modId;
-                const issueCount = mod
+                const autoIssueCount = mod
                   ? mod.findings.filter(
                       (f) => f.status === "fail" || f.status === "warn",
                     ).length
                   : 0;
+                const inconclusiveFindings = mod
+                  ? mod.findings.filter((f) => f.status === "inconclusive")
+                  : [];
+                let manualSafe = 0;
+                let manualWarn = 0;
+                let manualHigh = 0;
+                for (const f of inconclusiveFindings) {
+                  const mc = manualCheckMap.get(f.id);
+                  if (mc?.tone === "safe") manualSafe += 1;
+                  else if (mc?.tone === "warn") manualWarn += 1;
+                  else if (mc?.tone === "high") manualHigh += 1;
+                }
+                const manualTotal = manualSafe + manualWarn + manualHigh;
+                const remainingInconclusive = Math.max(
+                  0,
+                  inconclusiveFindings.length - manualTotal,
+                );
+                const effectiveIssueCount =
+                  autoIssueCount + manualHigh + manualWarn;
+
+                const dotClass =
+                  manualHigh > 0
+                    ? "bg-[var(--byakko-error)]"
+                    : manualWarn > 0
+                      ? "bg-[var(--byakko-warning)]"
+                      : autoIssueCount === 0 &&
+                          inconclusiveFindings.length > 0 &&
+                          remainingInconclusive === 0 &&
+                          manualSafe > 0
+                        ? "bg-[var(--byakko-success)]"
+                        : moduleDotClass(mod?.status);
+
+                const manualSubtitleClass =
+                  manualHigh > 0
+                    ? "text-[var(--byakko-error)]"
+                    : manualWarn > 0
+                      ? "text-[var(--byakko-warning)]"
+                      : "text-[var(--byakko-success)]";
+
                 return (
                   <div
                     key={modId}
@@ -547,17 +651,33 @@ export function DashboardPage({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`h-[7px] w-[7px] shrink-0 rounded-full ${moduleDotClass(mod?.status)}`}
+                        className={`h-[7px] w-[7px] shrink-0 rounded-full ${dotClass}`}
                       />
                       <div className="min-w-0">
                         <div className="truncate text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
                           {t(`audit.modules.${modId}.name`)}
                         </div>
-                        <div className="truncate font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                        <div
+                          className={`truncate font-mono text-[11px] ${
+                            mod && autoIssueCount === 0 && manualTotal > 0
+                              ? manualSubtitleClass
+                              : "text-[var(--byakko-text-muted)]"
+                          }`}
+                        >
                           {mod
-                            ? issueCount > 0
-                              ? `${issueCount} ${t("audit.findingsCount")}`
-                              : t(`moduleStatus.${mod.status}`)
+                            ? autoIssueCount > 0
+                              ? `${effectiveIssueCount} ${t("audit.findingsCount")}`
+                              : manualTotal > 0
+                                ? formatManualModuleStatus(
+                                    {
+                                      safe: manualSafe,
+                                      warn: manualWarn,
+                                      high: manualHigh,
+                                      remainingInconclusive,
+                                    },
+                                    locale,
+                                  )
+                                : t(`moduleStatus.${mod.status}`)
                             : t("moduleStatus.notRun")}
                         </div>
                       </div>
@@ -631,9 +751,15 @@ export function DashboardPage({
                     <Badge tone={severityTone(selectedFinding.severity)}>
                       {t(`severity.${selectedFinding.severity}`)}
                     </Badge>
-                    <Badge tone={findingStatusTone(selectedFinding.status)}>
-                      {t(`findingStatus.${selectedFinding.status}`)}
-                    </Badge>
+                    {selectedManualCheck ? (
+                      <Badge tone={selectedManualCheck.badgeTone}>
+                        {selectedManualCheck.shortBadge}
+                      </Badge>
+                    ) : (
+                      <Badge tone={findingStatusTone(selectedFinding.status)}>
+                        {t(`findingStatus.${selectedFinding.status}`)}
+                      </Badge>
+                    )}
                   </div>
                   <h2 className="text-[14px] font-semibold leading-snug text-[var(--byakko-text-primary)]">
                     <InlineCodeText text={selectedLocalized.title} />
@@ -705,6 +831,12 @@ export function DashboardPage({
                       finding={selectedFinding}
                       auditId={latestAudit?.id}
                       onAuditUpdated={onAuditUpdated}
+                      onOptionSelected={(findingId, optionId) =>
+                        setOptimisticSelfChecks((prev) => ({
+                          ...prev,
+                          [findingId]: optionId,
+                        }))
+                      }
                     />
                   ) : (
                     selectedFinding.status !== "pass" && (

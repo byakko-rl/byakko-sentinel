@@ -20,6 +20,7 @@ import type {
   SupportedLocale,
   ThemeConcept,
   ThemeMode,
+  UiScale,
 } from "@/shared/types";
 import { SectionHeader, formatBytes } from "@/shared/ui/Primitives";
 import { DarkSelect, DarkSwitch, NumberStepper } from "@/shared/ui/Controls";
@@ -50,6 +51,13 @@ const PALETTE_OPTIONS: Array<{
   { id: "warm-neutral", swatches: ["#1B1815", "#D47B52", "#F3EDE4"] },
   { id: "arctic-neutral", swatches: ["#10171B", "#49AAB0", "#EBF2F4"] },
   { id: "byakko-ink", swatches: ["#101113", "#818791", "#F2F3F5"] },
+];
+
+const UI_SCALE_OPTIONS: Array<{ id: UiScale; percent: string }> = [
+  { id: "compact", percent: "90%" },
+  { id: "standard", percent: "100%" },
+  { id: "comfortable", percent: "112%" },
+  { id: "large", percent: "125%" },
 ];
 
 export function SettingsPage({
@@ -83,7 +91,8 @@ export function SettingsPage({
     draft.historyRetentionDays !== preferences.historyRetentionDays ||
     draft.autoCheckUpdates !== preferences.autoCheckUpdates ||
     draft.themeConcept !== preferences.themeConcept ||
-    draft.themeMode !== preferences.themeMode;
+    draft.themeMode !== preferences.themeMode ||
+    draft.uiScale !== preferences.uiScale;
 
   async function applyThemeImmediately(
     nextConcept: ThemeConcept,
@@ -93,6 +102,24 @@ export function SettingsPage({
       ...draft,
       themeConcept: nextConcept,
       themeMode: nextMode,
+    };
+    setDraft(next);
+    setErrorMsg(null);
+    try {
+      await onSavePreferences(next);
+    } catch (err) {
+      const msg =
+        typeof err === "object" && err !== null && "message" in err
+          ? String((err as { message: unknown }).message)
+          : String(err);
+      setErrorMsg(msg);
+    }
+  }
+
+  async function applyScaleImmediately(nextScale: UiScale) {
+    const next: AppPreferences = {
+      ...draft,
+      uiScale: nextScale,
     };
     setDraft(next);
     setErrorMsg(null);
@@ -315,6 +342,55 @@ export function SettingsPage({
                             />
                           ))}
                         </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex flex-col gap-2.5 border-t border-[var(--byakko-border)] pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
+                    {t("settings.uiScaleLabel")}
+                  </div>
+                  <div className="mt-0.5 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                    {t("settings.uiScaleHint")}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-label={t("settings.uiScaleLabel")}
+                  className="grid w-full grid-cols-2 overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] sm:inline-flex sm:w-fit sm:shrink-0"
+                >
+                  {UI_SCALE_OPTIONS.map((opt, idx) => {
+                    const active = draft.uiScale === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => void applyScaleImmediately(opt.id)}
+                        className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          idx > 0
+                            ? "sm:border-l border-[var(--byakko-border)]"
+                            : ""
+                        } ${
+                          idx >= 2
+                            ? "border-t border-[var(--byakko-border)] sm:border-t-0"
+                            : ""
+                        } ${
+                          idx % 2 === 1
+                            ? "border-l border-[var(--byakko-border)]"
+                            : ""
+                        } ${
+                          active
+                            ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                            : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                        }`}
+                      >
+                        <span>{t(`settings.uiScales.${opt.id}`)}</span>
+                        <span className="font-mono text-[10.5px] text-[var(--byakko-text-muted)]">
+                          {opt.percent}
+                        </span>
                       </button>
                     );
                   })}

@@ -14,6 +14,7 @@ import { useI18n } from "@/shared/i18n";
 import type { AuditRun, Finding } from "@/shared/types";
 import {
   getAndroidSelfCheck,
+  readSavedSelfCheckOptionId,
   type SelfCheckTone,
 } from "@/shared/ui/androidSelfCheck";
 
@@ -21,19 +22,7 @@ interface AndroidSelfCheckPanelProps {
   finding: Finding;
   auditId?: string;
   onAuditUpdated?: (audit: AuditRun) => void;
-}
-
-function readSavedOptionId(finding: Finding): string | null {
-  const raw = finding.params?.manualSelfCheck;
-  if (
-    typeof raw === "object" &&
-    raw !== null &&
-    "optionId" in raw &&
-    typeof (raw as { optionId: unknown }).optionId === "string"
-  ) {
-    return (raw as { optionId: string }).optionId;
-  }
-  return null;
+  onOptionSelected?: (findingId: string, optionId: string) => void;
 }
 
 function verdictStyles(tone: SelfCheckTone): {
@@ -63,9 +52,10 @@ export function AndroidSelfCheckPanel({
   finding,
   auditId,
   onAuditUpdated,
+  onOptionSelected,
 }: AndroidSelfCheckPanelProps) {
   const { t, locale } = useI18n();
-  const savedOptionId = readSavedOptionId(finding);
+  const savedOptionId = readSavedSelfCheckOptionId(finding);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(
     savedOptionId,
   );
@@ -73,7 +63,7 @@ export function AndroidSelfCheckPanel({
   const [savedNotice, setSavedNotice] = useState(Boolean(savedOptionId));
 
   useEffect(() => {
-    const next = readSavedOptionId(finding);
+    const next = readSavedSelfCheckOptionId(finding);
     setSelectedOptionId(next);
     setSavedNotice(Boolean(next));
   }, [finding.id, savedOptionId]);
@@ -84,6 +74,7 @@ export function AndroidSelfCheckPanel({
 
   async function handleSelectOption(optionId: string) {
     setSelectedOptionId(optionId);
+    onOptionSelected?.(finding.id, optionId);
     if (!auditId) return;
     setSaving(true);
     try {

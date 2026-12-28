@@ -1,4 +1,4 @@
-import type { ModuleId, SupportedLocale } from "@/shared/types";
+import type { Finding, ModuleId, SupportedLocale } from "@/shared/types";
 
 export type SelfCheckTone = "safe" | "warn" | "high";
 
@@ -15,6 +15,118 @@ export interface SelfCheckSpec {
   question: string;
   settingsSection: string;
   options: SelfCheckOption[];
+}
+
+export interface ResolvedManualSelfCheck {
+  optionId: string;
+  tone: SelfCheckTone;
+  badgeTone: "success" | "warning" | "danger";
+  dotClass: string;
+  shortBadge: string;
+  option: SelfCheckOption;
+}
+
+export function readSavedSelfCheckOptionId(finding: Finding): string | null {
+  const raw = finding.params?.manualSelfCheck;
+  if (
+    typeof raw === "object" &&
+    raw !== null &&
+    "optionId" in raw &&
+    typeof (raw as { optionId: unknown }).optionId === "string"
+  ) {
+    return (raw as { optionId: string }).optionId;
+  }
+  return null;
+}
+
+export function resolveManualSelfCheck(
+  finding: Finding,
+  locale: SupportedLocale,
+  overrideOptionId?: string | null,
+): ResolvedManualSelfCheck | null {
+  if (finding.status !== "inconclusive") return null;
+  const optionId = overrideOptionId ?? readSavedSelfCheckOptionId(finding);
+  if (!optionId) return null;
+
+  const spec = getAndroidSelfCheck(finding.ruleId, finding.module, locale);
+  const option = spec.options.find((opt) => opt.id === optionId);
+  if (!option) return null;
+
+  const ru = locale === "ru";
+  switch (option.tone) {
+    case "safe":
+      return {
+        optionId,
+        tone: "safe",
+        badgeTone: "success",
+        dotClass: "bg-[var(--byakko-success)]",
+        shortBadge: ru ? "✓ Вручную: OK" : "✓ Manual: OK",
+        option,
+      };
+    case "warn":
+      return {
+        optionId,
+        tone: "warn",
+        badgeTone: "warning",
+        dotClass: "bg-[var(--byakko-warning)]",
+        shortBadge: ru ? "⚠ Вручную: Риск" : "⚠ Manual: Risk",
+        option,
+      };
+    case "high":
+      return {
+        optionId,
+        tone: "high",
+        badgeTone: "danger",
+        dotClass: "bg-[var(--byakko-error)]",
+        shortBadge: ru ? "✕ Вручную: Высокий риск" : "✕ Manual: High risk",
+        option,
+      };
+  }
+}
+
+export function formatManualModuleStatus(
+  summary: {
+    safe: number;
+    warn: number;
+    high: number;
+    remainingInconclusive: number;
+  },
+  locale: SupportedLocale,
+): string {
+  const ru = locale === "ru";
+  if (summary.high > 0) {
+    return ru
+      ? summary.high > 1
+        ? `✕ Вручную: высокий риск (${summary.high})`
+        : "✕ Вручную: высокий риск"
+      : summary.high > 1
+        ? `✕ Manual: high risk (${summary.high})`
+        : "✕ Manual: high risk";
+  }
+  if (summary.warn > 0) {
+    return ru
+      ? summary.warn > 1
+        ? `⚠ Вручную: риск (${summary.warn})`
+        : "⚠ Вручную: риск"
+      : summary.warn > 1
+        ? `⚠ Manual: risk (${summary.warn})`
+        : "⚠ Manual: risk";
+  }
+  if (summary.safe > 0 && summary.remainingInconclusive === 0) {
+    return ru ? "✓ Проверено вручную" : "✓ Manually verified";
+  }
+  return ru
+    ? `✓ Вручную: ${summary.safe}, осталось ${summary.remainingInconclusive}`
+    : `✓ Manual: ${summary.safe}, ${summary.remainingInconclusive} left`;
+}
+
+export function formatManualTelemetryNote(
+  checkedCount: number,
+  locale: SupportedLocale,
+): string {
+  return locale === "ru"
+    ? `(вручную: ${checkedCount})`
+    : `(${checkedCount} manual)`;
 }
 
 export function getAndroidSelfCheck(

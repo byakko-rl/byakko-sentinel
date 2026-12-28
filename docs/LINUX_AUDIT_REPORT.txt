@@ -1,11 +1,11 @@
 ================================================================================
 BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛЬКО LINUX)
 ================================================================================
-Дата аудита:       2026-12-28 (НАРЯД #2 выполнен — единый ярлык + подписанный .deb v0.5.1)
-Версия проекта:    0.5.1 (Linux amd64 / Ubuntu & Debian-based)
+Дата аудита:       2026-12-28 (НАРЯД #3 выполнен — адаптивные шрифты + uiScale под v0.5.3)
+Версия проекта:    0.5.2 -> 0.5.3 (в рабочем дереве; Linux amd64 / Ubuntu & Debian-based)
 Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
 Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (private)
-Текущий коммит:    a7af51e (main) + обновлённые PNG-иконки десктопа (единый ярлык v0.5.1)
+Текущий коммит:    v0.5.2 (main) + изменения НАРЯДА #3 (адаптивная типографика и uiScale)
 Принцип работы:    Local-first, строго read-only аудит, без телеметрии и автоизменений ОС
 
 ================================================================================
@@ -267,6 +267,48 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
   * src-tauri/icons/icon.png:                     512×512, 8-bit/color RGBA (271 076 байт)
   * icon.ico и src-tauri/gen/android/ не затрагивались.
 - Статус .deb v0.5.1:                             СОБРАН И ПОДПИСАН (см. раздел 6)
+
+================================================================================
+5.4. НАРЯД #3 (2026-12-28) — Адаптивные шрифты и масштаб интерфейса (uiScale)
+================================================================================
+Агент: byakko-linux (строго в списке разрешённых файлов docs/SYNC_BOARD.md)
+
+Изменённые файлы (без пересечений с Windows/Android):
+1. src/styles/globals.css:
+   - Убран жёсткий font-size: 13px с html/body/#root (который сжимал Tailwind rem на ~20%).
+   - Введён адаптивный базовый размер шрифта на html:
+     * < 640px (мобильные):          --byakko-base-font: 14px
+     * 640px–1599px (обычные экраны): --byakko-base-font: 15px
+     * >= 1600px (1920×1080 / FHD+):  --byakko-base-font: 16px
+     * >= 2200px (2K–4K):             --byakko-base-font: 17px
+   - Добавлен множитель :root[data-scale="..."] поверх базового размера:
+     * compact = 0.9 | standard = 1.0 | comfortable = 1.12 | large = 1.25
+     * html { font-size: calc(var(--byakko-base-font, 15px) * var(--byakko-ui-scale, 1)); }
+2. src-tauri/src/models/mod.rs & src-tauri/src/storage/repository.rs:
+   - Добавлено поле ui_scale (JSON: uiScale) в AppPreferences с #[serde(default = "default_ui_scale")]
+     ("standard") для полной обратной совместимости со старыми записями.
+   - Реализовано сохранение/чтение ключа ui_scale в SQLite preferences (без миграции схемы)
+     и валидация SUPPORTED_UI_SCALES = &["compact", "standard", "comfortable", "large"].
+   - Добавлен unit-тест persists_and_validates_ui_scale_preferences (4 валидных значения,
+     отклонение невалидного "huge" и обратная совместимость legacy JSON без uiScale).
+3. src/shared/types/index.ts & src/App.tsx:
+   - Добавлен тип UiScale и поле uiScale в AppPreferences + DEFAULT_PREFERENCES ("standard").
+   - Синхронизация атрибута data-scale на document.documentElement в App.tsx.
+4. src/features/settings/SettingsPage.tsx & src/shared/i18n/locales/{en,ru}.json:
+   - В секцию Appearance / Оформление добавлен 4-позиционный переключатель масштаба
+     (Compact 90% / Standard 100% / Comfortable 112% / Large 125%) с мгновенным применением
+     и сохранением в SQLite.
+   - Добавлены 6 ключей в en.json и ru.json (100% паритет: 288 / 288).
+
+Результаты проверок после НАРЯДА #3 (2026-12-28):
+- TypeScript (npx tsc --noEmit):                  PASS (0 ошибок)
+- Frontend build (vite build):                    PASS (1615 модулей, 4.96s; CSS 37.77 kB, JS 514.45 kB / 137.25 kB gzip)
+- Локализация (en.json vs ru.json):               PASS (288 / 288 ключей, 0 расхождений)
+- Rust Unit-тесты (cargo test --lib):             PASS (72 / 72, включая persists_and_validates_ui_scale_preferences)
+- Интеграционный тест на живом Ubuntu-хосте:      PASS (1 / 1, 7.31s)
+- Rust Clippy (--all-targets -- -D warnings):     PASS (0 предупреждений)
+- Запрещённые файлы (DashboardPage.tsx, FindingCard.tsx, ElevatedAuditModal.tsx,
+  command_runner.rs, privileged.rs, docs/SYNC_BOARD.md): НЕ ТРОНУТЫ.
 
 ================================================================================
 6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64 — v0.5.1)

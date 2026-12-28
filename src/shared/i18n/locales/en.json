@@ -316,6 +316,14 @@
         "name": "Byakko Alabaster & Ink",
         "desc": "Monochrome alabaster & ink"
       }
+    },
+    "uiScaleLabel": "Interface scale",
+    "uiScaleHint": "Adjusts text and control density on top of automatic screen-size scaling.",
+    "uiScales": {
+      "compact": "Compact",
+      "standard": "Standard",
+      "comfortable": "Comfortable",
+      "large": "Large"
     }
   },
   "overview": {

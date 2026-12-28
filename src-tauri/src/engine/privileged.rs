@@ -295,7 +295,7 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
             let csv = csv_parts.join(",");
             let probe_dir = std::env::var_os("LOCALAPPDATA")
                 .filter(|v| !v.is_empty())
-                .map(|v| std::path::PathBuf::from(v).join("Byakko Sentinel").join("probes"))
+                .map(|v| std::path::PathBuf::from(v).join("ByakkoSentinel").join("probes"))
                 .and_then(|dir| std::fs::create_dir_all(&dir).ok().map(|()| dir))
                 .unwrap_or_else(std::env::temp_dir);
             let temp_file = probe_dir.join(format!(
@@ -322,15 +322,16 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
 
             if !out.success() {
                 let _ = std::fs::remove_file(&temp_file);
-                let err_detail = out.stderr.trim();
+                let err_detail = if !out.stderr.trim().is_empty() {
+                    out.stderr.trim()
+                } else if !out.stdout.trim().is_empty() {
+                    out.stdout.trim()
+                } else {
+                    "unknown error (no diagnostic output from UAC launcher)"
+                };
                 return Err(AppError::Internal(format!(
                     "Privileged probe exited with status {:?}: {}",
-                    out.exit_code,
-                    if err_detail.is_empty() {
-                        "unknown error"
-                    } else {
-                        err_detail
-                    }
+                    out.exit_code, err_detail
                 )));
             }
 

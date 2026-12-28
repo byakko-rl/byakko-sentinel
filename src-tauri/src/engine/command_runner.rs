@@ -336,15 +336,14 @@ pub fn run_readonly_powershell(
     )
 }
 
-/// Runs our own compiled binary in strictly read-only `--privileged-probe-file` mode via Windows UAC (`RunAs`).
-/// Passes paths through environment variables to the local launcher script to prevent argument injection.
-#[cfg(target_os = "windows")]
-pub fn run_self_windows_elevated_probe(
-    exe_path: &Path,
+/// Builds a safely quoted Windows `Start-Process -ArgumentList` string for `--privileged-probe-file`.
+/// PowerShell 5.1 joins string arrays with spaces WITHOUT quoting elements that contain spaces
+/// (such as `C:\Users\John Doe\AppData\Local\Byakko Sentinel\...`), which breaks argument parsing.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn format_windows_uac_argument_list(
     modules_csv: &str,
     output_path: &Path,
-    timeout: Duration,
-) -> Result<CommandOutput, CommandRunError> {
+) -> Result<String, CommandRunError> {
     if modules_csv.is_empty()
         || !modules_csv
             .chars()
@@ -353,42 +352,70 @@ pub fn run_self_windows_elevated_probe(
         return Err(CommandRunError::InvalidArgument);
     }
 
+    let out_str = output_path.to_str().ok_or(CommandRunError::InvalidArgument)?;
+    if out_str.is_empty()
+        || out_str
+            .chars()
+            .any(|c| matches!(c, '\0' | '"' | '\r' | '\n'))
+    {
+        return Err(CommandRunError::InvalidArgument);
+    }
+
+    Ok(format!("--privileged-probe-file {modules_csv} \"{out_str}\""))
+}
+
+/// Runs our own compiled binary in strictly read-only `--privileged-probe-file` mode via Windows UAC (`RunAs`).
+/// Passes executable path and pre-quoted argument string via environment variables to prevent argument injection.
+#[cfg(target_os = "windows")]
+pub fn run_self_windows_elevated_probe(
+    exe_path: &Path,
+    modules_csv: &str,
+    output_path: &Path,
+    timeout: Duration,
+) -> Result<CommandOutput, CommandRunError> {
+    let arg_list = format_windows_uac_argument_list(modules_csv, output_path)?;
+
     let ps_path = AllowedBinary::WinPowerShell
         .resolve()
         .ok_or(CommandRunError::BinaryNotFound)?;
 
+    // Note: Do NOT pass `-WindowStyle Hidden` to `Start-Process -Verb RunAs` and do NOT pass
+    // `-NonInteractive` to powershell.exe — that combination suppresses or breaks the UAC prompt
+    // on Windows 10/11. Our compiled binary already uses `windows_subsystem = "windows"`, so no
+    // console window is created for the elevated probe process.
     let script = concat!(
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
         "try { ",
         "$p = Start-Process -FilePath $env:BYAKKO_PROBE_EXE ",
-        "-ArgumentList @('--privileged-probe-file', $env:BYAKKO_PROBE_MODULES, $env:BYAKKO_PROBE_OUT) ",
-        "-Verb RunAs -Wait -WindowStyle Hidden -PassThru -ErrorAction Stop; ",
-        "exit $p.ExitCode ",
+        "-ArgumentList $env:BYAKKO_PROBE_ARGS ",
+        "-Verb RunAs -Wait -PassThru -ErrorAction Stop; ",
+        "if ($null -eq $p) { ",
+        "[Console]::Error.WriteLine('UAC_LAUNCH_FAILED: Start-Process returned null process handle'); exit 1 ",
+        "} ",
+        "if ($p.ExitCode -ne 0) { ",
+        "[Console]::Error.WriteLine(\"ELEVATED_PROBE_FAILED: child exited with code $($p.ExitCode)\"); exit $p.ExitCode ",
+        "} ",
+        "if (-not (Test-Path -LiteralPath $env:BYAKKO_PROBE_OUT)) { ",
+        "[Console]::Error.WriteLine(\"ELEVATED_PROBE_NO_OUTPUT: probe completed without writing $($env:BYAKKO_PROBE_OUT)\"); exit 1 ",
+        "} ",
+        "exit 0 ",
         "} catch [System.ComponentModel.Win32Exception] { ",
         "if ($_.Exception.NativeErrorCode -eq 1223) { [Console]::Error.WriteLine('UAC_CANCELLED'); exit 1223 } ",
-        "[Console]::Error.WriteLine($_.Exception.Message); exit 1 ",
+        "[Console]::Error.WriteLine(\"Win32Exception ($($_.Exception.NativeErrorCode)): $($_.Exception.Message)\"); exit 1 ",
         "} catch { ",
         "[Console]::Error.WriteLine($_.Exception.Message); exit 1 ",
         "}"
     );
 
     let mut cmd = Command::new(&ps_path);
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-WindowStyle",
-        "Hidden",
-        "-Command",
-        script,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     configure_sanitized_env(&mut cmd);
-    configure_no_window(&mut cmd);
     cmd.env("BYAKKO_PROBE_EXE", exe_path)
-        .env("BYAKKO_PROBE_MODULES", modules_csv)
+        .env("BYAKKO_PROBE_ARGS", &arg_list)
         .env("BYAKKO_PROBE_OUT", output_path);
 
     let mut child = cmd.spawn()?;
@@ -616,6 +643,35 @@ mod tests {
     fn rejects_nul_byte_arguments() {
         let err = run_readonly_command(AllowedBinary::Getent, &["group\0sudo"]).unwrap_err();
         assert!(matches!(err, CommandRunError::InvalidArgument));
+    }
+
+    #[test]
+    fn formats_windows_uac_argument_list_with_spaces_safely() {
+        let path = Path::new(r"C:\Users\John Doe\AppData\Local\Byakko Sentinel\probes\probe-123.json");
+        let args = format_windows_uac_argument_list("security_config,firewall", path)
+            .expect("valid windows UAC argument string");
+        assert_eq!(
+            args,
+            r#"--privileged-probe-file security_config,firewall "C:\Users\John Doe\AppData\Local\Byakko Sentinel\probes\probe-123.json""#
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_windows_uac_arguments_and_quotes() {
+        let bad_quote = Path::new(r#"C:\Users\Bad"Path\probe.json"#);
+        assert!(matches!(
+            format_windows_uac_argument_list("firewall", bad_quote),
+            Err(CommandRunError::InvalidArgument)
+        ));
+        let ok_path = Path::new(r"C:\Temp\probe.json");
+        assert!(matches!(
+            format_windows_uac_argument_list("firewall;whoami", ok_path),
+            Err(CommandRunError::InvalidArgument)
+        ));
+        assert!(matches!(
+            format_windows_uac_argument_list("", ok_path),
+            Err(CommandRunError::InvalidArgument)
+        ));
     }
 
     #[cfg(target_os = "linux")]

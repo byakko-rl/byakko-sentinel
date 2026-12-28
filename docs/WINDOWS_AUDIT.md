@@ -129,11 +129,25 @@
    - Исправлен краевой случай в `parse_bitlocker_volume_json` (`src-tauri/src/platform/windows/security_config.rs`): если `ProtectionStatus` явно равен `0` (`Off`, например BitLocker приостановлен / clear key при `VolumeStatus=1 FullyEncrypted`), теперь корректно возвращается `NotProtected`, а не `Protected`. Добавлен unit-тест для приостановленного BitLocker.
    - Уточнена строка `technical_evidence` в `WIN_SEC_BITLOCKER_ELEVATION_REQUIRED` (`Get-BitLockerVolume` / `manage-bde -status`).
 
-### Статус проверок (`2026-12-28`, `v0.5.1` после НАРЯД #2)
+### НАРЯД #3 — Критический фикс UAC Deep Audit (`2026-12-28`, `v0.5.2 → v0.5.3`, `byakko-windows`)
+1. **[x] Исправлена передача пути с пробелами в `Start-Process -Verb RunAs`** (`src-tauri/src/engine/command_runner.rs`, `src-tauri/src/engine/privileged.rs`, `src-tauri/src/main.rs`):
+   - Добавлен хелпер `format_windows_uac_argument_list(modules_csv, output_path)` (валидирует `modules_csv` по строгому allowlist `[a-z_,]`, отклоняет `\0`, `"`, `\r`, `\n` в пути и возвращает предзакавыченную строку `--privileged-probe-file <csv> "<output_path>"`). Строка передаётся в PowerShell через переменную окружения `BYAKKO_PROBE_ARGS` без интерполяции в текст скрипта.
+   - В `privileged.rs` подпапка для probe-файлов переведена на `%LOCALAPPDATA%\ByakkoSentinel\probes\` (без пробела в нашем сегменте, при сохранении полной поддержки пробелов в имени профиля пользователя через кавычки).
+   - В `main.rs` разбор `--privileged-probe-file` стал устойчивым к лишним пробелам в хвосте аргументов (`args[3..].join(" ")`) и явно завершается с кодом `2` и сообщением в `stderr` при нехватке аргументов вместо запуска второго GUI-окна.
+2. **[x] Устранено подавление окна UAC** (`src-tauri/src/engine/command_runner.rs`):
+   - Из `run_self_windows_elevated_probe` убраны конфликтующие `-NonInteractive` (у `powershell.exe`), `-WindowStyle Hidden` (у `Start-Process -Verb RunAs`) и `CREATE_NO_WINDOW` на внешнем лаунчере PowerShell. Поскольку `byakko-sentinel.exe` собран с `windows_subsystem = "windows"`, дочерний процесс не открывает консоль, а `Start-Process -Verb RunAs -Wait -PassThru` корректно показывает системный диалог UAC поверх окна приложения.
+3. **[x] Устранены тихие сбои и добавлена диагностика** (`src-tauri/src/engine/command_runner.rs`, `src-tauri/src/engine/privileged.rs`, `src/shared/ui/ElevatedAuditModal.tsx`):
+   - В PowerShell-скрипте добавлены явные проверки: `$null -eq $p` (`UAC_LAUNCH_FAILED`), `$p.ExitCode -ne 0` (`ELEVATED_PROBE_FAILED`), отсутствие выходного файла (`ELEVATED_PROBE_NO_OUTPUT`), подробный вывод `Win32Exception (NativeErrorCode)` и `UAC_CANCELLED` (`1223`).
+   - В `privileged.rs` при ненулевом коде возврата используется fallback на `stdout`, если `stderr` пуст.
+   - В `ElevatedAuditModal.tsx` добавлены состояния `loadingPlan` и `planError`: ошибка `getPrivilegedAuditPlan()` больше не проглатывается, а отображается в блоке ошибки; для Windows при отсутствии PowerShell показывается корректная Windows-подсказка вместо `pkexecMissing`.
+4. **[x] Новые unit-тесты**:
+   - `engine::command_runner::tests::formats_windows_uac_argument_list_with_spaces_safely`
+   - `engine::command_runner::tests::rejects_unsafe_windows_uac_arguments_and_quotes`
+
+### Статус проверок (`2026-12-28`, `v0.5.3` после НАРЯД #3)
 - `npx tsc --noEmit && npm run build`: **PASS** (0 ошибок).
-- Паритет i18n (`en.json` / `ru.json`): **PASS** (`282 / 282`, 0 расхождений).
-- Паритет локализации `WIN_*` правил: **PASS** (`44 / 44`).
-- `cargo test`: **PASS** (**69/69** unit-тестов + **1/1** интеграционный тест).
+- Паритет i18n (`en.json` / `ru.json`): **PASS** (`288 / 288`, 0 расхождений).
+- `cargo test`: **PASS** (**72/72** unit-тестов + **1/1** интеграционный тест).
 - `cargo clippy --all-targets -- -D warnings`: **PASS** (0 предупреждений).
 - `unsafe` в Rust: **0**.
 

@@ -36,6 +36,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   autoCheckUpdates: false,
   themeConcept: "soft-graphite",
   themeMode: "dark",
+  uiScale: "standard",
 };
 
 function formatError(err: unknown): string {
@@ -216,14 +217,18 @@ export default function App() {
   const [elevatedError, setElevatedError] = useState<string | null>(null);
   const [elevatedCancelled, setElevatedCancelled] = useState(false);
 
-  // Sync Byakko theme tokens onto <html>
+  // Sync Byakko theme & UI scale tokens onto <html>
   useEffect(() => {
     document.documentElement.setAttribute(
       "data-concept",
       preferences.themeConcept,
     );
     document.documentElement.setAttribute("data-mode", preferences.themeMode);
-  }, [preferences.themeConcept, preferences.themeMode]);
+    document.documentElement.setAttribute(
+      "data-scale",
+      preferences.uiScale ?? "standard",
+    );
+  }, [preferences.themeConcept, preferences.themeMode, preferences.uiScale]);
 
   const handleSavePreferences = useCallback(async (next: AppPreferences) => {
     setPreferences(next);

@@ -33,8 +33,10 @@ export function ElevatedAuditModal({
   onClose,
   onConfirmRun,
 }: ElevatedAuditModalProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [plan, setPlan] = useState<PrivilegedAuditPlan | null>(null);
+  const [loadingPlan, setLoadingPlan] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ModuleId[]>([]);
   const [customCommandText, setCustomCommandText] = useState<string>("");
   const [userEdited, setUserEdited] = useState(false);
@@ -43,6 +45,8 @@ export function ElevatedAuditModal({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    setLoadingPlan(true);
+    setPlanError(null);
     void getPrivilegedAuditPlan()
       .then((loaded) => {
         if (!active) return;
@@ -53,8 +57,17 @@ export function ElevatedAuditModal({
         setSelected(defaults);
         setUserEdited(false);
       })
-      .catch(() => {
-        if (active) setPlan(null);
+      .catch((err) => {
+        if (!active) return;
+        setPlan(null);
+        const msg =
+          typeof err === "object" && err !== null && "message" in err
+            ? String((err as { message: unknown }).message)
+            : String(err);
+        setPlanError(msg || "Failed to load privileged audit plan");
+      })
+      .finally(() => {
+        if (active) setLoadingPlan(false);
       });
 
     return () => {
@@ -174,15 +187,26 @@ export function ElevatedAuditModal({
             </div>
           )}
 
-          {errorMessage && (
-            <div className="rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] p-3 text-xs text-[var(--byakko-error)]">
-              {t("common.errorPrefix")}: {errorMessage}
+          {(errorMessage || planError) && (
+            <div className="rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] p-3 text-xs text-[var(--byakko-error)] break-words">
+              {t("common.errorPrefix")}: {errorMessage ?? planError}
+            </div>
+          )}
+
+          {loadingPlan && !plan && !planError && (
+            <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-3 text-xs text-[var(--byakko-text-secondary)] flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0 text-[var(--byakko-accent)]" />
+              <span>{t("common.loading")}</span>
             </div>
           )}
 
           {plan && !plan.pkexecAvailable && !plan.alreadyPrivileged && (
             <div className="rounded-[5px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] p-3 text-xs text-[var(--byakko-warning)]">
-              {t("privileged.pkexecMissing")}
+              {isWindowsUac
+                ? locale === "ru"
+                  ? "PowerShell (для запуска окна UAC) не найден в System32. Скопируйте команды ниже и выполните их вручную в терминале от имени администратора."
+                  : "Windows PowerShell (required to trigger UAC) was not found in System32. Copy the commands below to run them manually in an elevated terminal."
+                : t("privileged.pkexecMissing")}
             </div>
           )}
 

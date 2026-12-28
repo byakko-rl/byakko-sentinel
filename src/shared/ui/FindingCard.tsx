@@ -12,6 +12,7 @@ import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type { AuditRun, Finding } from "@/shared/types";
 import { Badge, Card } from "@/shared/ui/Primitives";
 import { AndroidSelfCheckPanel } from "@/shared/ui/AndroidSelfCheckPanel";
+import { resolveManualSelfCheck } from "@/shared/ui/androidSelfCheck";
 import { InlineCodeText } from "@/shared/ui/Controls";
 import { findingStatusTone, severityTone } from "@/shared/ui/auditHelpers";
 
@@ -37,6 +38,19 @@ export function FindingCard({
   const [detailsOpen, setDetailsOpen] = useState(!compact);
   const [evidenceOpen, setEvidenceOpen] = useState(defaultExpanded);
   const [copied, setCopied] = useState(false);
+  const [optimisticOptionId, setOptimisticOptionId] = useState<string | null>(
+    null,
+  );
+
+  useEffect(() => {
+    setOptimisticOptionId(null);
+  }, [finding.id]);
+
+  const manualCheck = resolveManualSelfCheck(
+    finding,
+    locale,
+    optimisticOptionId,
+  );
 
   useEffect(() => {
     setEvidenceOpen(defaultExpanded);
@@ -81,9 +95,15 @@ export function FindingCard({
             <Badge tone={severityTone(finding.severity)}>
               {t(`severity.${finding.severity}`)}
             </Badge>
-            <Badge tone={findingStatusTone(finding.status)}>
-              {t(`findingStatus.${finding.status}`)}
-            </Badge>
+            {manualCheck ? (
+              <Badge tone={manualCheck.badgeTone}>
+                {manualCheck.shortBadge}
+              </Badge>
+            ) : (
+              <Badge tone={findingStatusTone(finding.status)}>
+                {t(`findingStatus.${finding.status}`)}
+              </Badge>
+            )}
             <Badge tone="neutral">
               {t(`audit.modules.${finding.module}.name`)}
             </Badge>
@@ -210,6 +230,9 @@ export function FindingCard({
             finding={finding}
             auditId={auditId}
             onAuditUpdated={onAuditUpdated}
+            onOptionSelected={(_findingId, optionId) =>
+              setOptimisticOptionId(optionId)
+            }
           />
         </div>
       )}

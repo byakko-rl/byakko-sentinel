@@ -155,6 +155,10 @@ fn default_theme_mode() -> String {
     "dark".to_string()
 }
 
+fn default_ui_scale() -> String {
+    "standard".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -167,6 +171,8 @@ pub struct AppPreferences {
     pub theme_concept: String,
     #[serde(default = "default_theme_mode")]
     pub theme_mode: String,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: String,
 }
 
 impl Default for AppPreferences {
@@ -178,6 +184,7 @@ impl Default for AppPreferences {
             auto_check_updates: false,
             theme_concept: default_theme_concept(),
             theme_mode: default_theme_mode(),
+            ui_scale: default_ui_scale(),
         }
     }
 }

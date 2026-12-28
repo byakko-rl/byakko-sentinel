@@ -252,9 +252,55 @@
   --byakko-shadow: 0 8px 26px rgba(16, 18, 22, 0.08);
 }
 
+/* ==========================================================================
+   ADAPTIVE TYPOGRAPHY & USER UI SCALE (compact / standard / comfortable / large)
+   ========================================================================== */
+:root {
+  --byakko-base-font: 15px;
+  --byakko-ui-scale: 1;
+}
+
+@media (max-width: 639px) {
+  :root {
+    --byakko-base-font: 14px;
+  }
+}
+
+@media (min-width: 1600px) {
+  :root {
+    --byakko-base-font: 16px;
+  }
+}
+
+@media (min-width: 2200px) {
+  :root {
+    --byakko-base-font: 17px;
+  }
+}
+
+:root[data-scale="compact"] {
+  --byakko-ui-scale: 0.9;
+}
+
+:root[data-scale="standard"] {
+  --byakko-ui-scale: 1;
+}
+
+:root[data-scale="comfortable"] {
+  --byakko-ui-scale: 1.12;
+}
+
+:root[data-scale="large"] {
+  --byakko-ui-scale: 1.25;
+}
+
 @layer base {
   * {
     border-color: var(--byakko-border);
+  }
+
+  html {
+    font-size: calc(var(--byakko-base-font, 15px) * var(--byakko-ui-scale, 1));
   }
 
   html,
@@ -272,7 +318,6 @@
       "Ubuntu",
       "Cantarell",
       sans-serif;
-    font-size: 13px;
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
   }
