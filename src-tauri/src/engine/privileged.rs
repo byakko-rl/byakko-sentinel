@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "android"))]
 use crate::engine::command_runner::AllowedBinary;
 use crate::engine::scoring::calculate_score;
 use crate::error::{AppError, AppResult};
@@ -5,7 +6,9 @@ use crate::models::{AuditRun, ModuleId, ModuleResult};
 use crate::platform::{default_platform_provider, detect_basic_system_info};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
+use std::time::Instant;
 use uuid::Uuid;
 
 #[cfg(target_os = "linux")]
@@ -14,6 +17,7 @@ use crate::engine::command_runner::run_self_privileged_probe;
 #[cfg(target_os = "windows")]
 use crate::engine::command_runner::run_self_windows_elevated_probe;
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const ELEVATION_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,7 +53,7 @@ pub fn build_privileged_audit_plan() -> PrivilegedAuditPlan {
             PrivilegedProbeSpec {
                 module: ModuleId::SecurityConfig,
                 default_selected: true,
-                shell_preview: "manage-bde -status".to_string(),
+                shell_preview: "Get-BitLockerVolume -MountPoint $env:SystemDrive".to_string(),
                 reason_key: "privileged.winReasons.security_config".to_string(),
             },
             PrivilegedProbeSpec {
@@ -87,7 +91,18 @@ pub fn build_privileged_audit_plan() -> PrivilegedAuditPlan {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        PrivilegedAuditPlan {
+            pkexec_available: false,
+            pkexec_path: None,
+            already_privileged: sys.is_privileged,
+            elevation_method: "none".to_string(),
+            probes: Vec::new(),
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         let pkexec_path = AllowedBinary::Pkexec
             .resolve()
@@ -201,6 +216,7 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
 
     // Validate only allowlisted privileged modules are requested
     let mut allowed_set = HashSet::new();
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(unused_mut, unused_variables))]
     let mut csv_parts = Vec::new();
     for &m in privileged_modules {
         match m {
@@ -277,7 +293,12 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
         {
             let exe = std::env::current_exe()?;
             let csv = csv_parts.join(",");
-            let temp_file = std::env::temp_dir().join(format!(
+            let probe_dir = std::env::var_os("LOCALAPPDATA")
+                .filter(|v| !v.is_empty())
+                .map(|v| std::path::PathBuf::from(v).join("Byakko Sentinel").join("probes"))
+                .and_then(|dir| std::fs::create_dir_all(&dir).ok().map(|()| dir))
+                .unwrap_or_else(std::env::temp_dir);
+            let temp_file = probe_dir.join(format!(
                 "byakko-sentinel-probe-{}.json",
                 Uuid::new_v4()
             ));
@@ -313,7 +334,20 @@ pub fn run_combined_privileged_audit(privileged_modules: &[ModuleId]) -> AppResu
                 )));
             }
 
+            let meta = std::fs::symlink_metadata(&temp_file).map_err(|e| {
+                let _ = std::fs::remove_file(&temp_file);
+                AppError::Internal(format!("Failed to stat privileged probe output file: {e}"))
+            })?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                let _ = std::fs::remove_file(&temp_file);
+                return Err(AppError::Internal(
+                    "Refused to read non-regular or symlinked privileged probe output file"
+                        .to_string(),
+                ));
+            }
+
             let raw_json = std::fs::read_to_string(&temp_file).map_err(|e| {
+                let _ = std::fs::remove_file(&temp_file);
                 AppError::Internal(format!("Failed to read privileged probe output file: {e}"))
             })?;
             let _ = std::fs::remove_file(&temp_file);
@@ -383,5 +417,23 @@ mod tests {
         assert!(parse_module_csv("updates").is_err());
         assert!(parse_module_csv("firewall;rm -rf /").is_err());
         assert!(parse_module_csv("").is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn builds_linux_pkexec_privileged_plan_with_five_probes() {
+        let plan = build_privileged_audit_plan();
+        assert_eq!(plan.elevation_method, "pkexec");
+        assert_eq!(plan.probes.len(), 5);
+        assert_eq!(
+            plan.probes.iter().map(|p| p.module).collect::<Vec<_>>(),
+            vec![
+                ModuleId::Firewall,
+                ModuleId::Network,
+                ModuleId::Permissions,
+                ModuleId::SecurityConfig,
+                ModuleId::Ssh,
+            ]
+        );
     }
 }

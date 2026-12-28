@@ -41,6 +41,15 @@ pub enum AllowedBinary {
     WinSshd,
     WinWhoami,
     WinIcacls,
+    // Android system binaries (resolved strictly under /system/bin or /system/xbin)
+    AndroidGetprop,
+    AndroidSettings,
+    AndroidGetenforce,
+    AndroidPm,
+    AndroidIp,
+    AndroidSs,
+    AndroidNetstat,
+    AndroidId,
 }
 
 impl AllowedBinary {
@@ -62,6 +71,14 @@ impl AllowedBinary {
             AllowedBinary::Pkexec => &["/usr/bin/pkexec"],
             AllowedBinary::Snap => &["/usr/bin/snap"],
             AllowedBinary::Flatpak => &["/usr/bin/flatpak"],
+            AllowedBinary::AndroidGetprop => &["/system/bin/getprop"],
+            AllowedBinary::AndroidSettings => &["/system/bin/settings"],
+            AllowedBinary::AndroidGetenforce => &["/system/bin/getenforce"],
+            AllowedBinary::AndroidPm => &["/system/bin/pm"],
+            AllowedBinary::AndroidIp => &["/system/bin/ip"],
+            AllowedBinary::AndroidSs => &["/system/bin/ss"],
+            AllowedBinary::AndroidNetstat => &["/system/bin/netstat"],
+            AllowedBinary::AndroidId => &["/system/bin/id"],
             AllowedBinary::WinNetsh
             | AllowedBinary::WinNetstat
             | AllowedBinary::WinReg
@@ -236,7 +253,14 @@ pub fn run_readonly_command_with_timeout(
 fn configure_sanitized_env(cmd: &mut Command) {
     cmd.env_clear();
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "android")]
+    {
+        cmd.env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("PATH", "/system/bin:/system/xbin:/vendor/bin");
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         cmd.env("LC_ALL", "C")
             .env("LANG", "C")
@@ -484,6 +508,12 @@ pub fn open_directory_in_file_manager(dir: &Path) -> Result<(), CommandRunError>
             .stderr(Stdio::null())
             .spawn()?;
         Ok(())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = dir;
+        Err(CommandRunError::BinaryNotFound)
     }
 }
 

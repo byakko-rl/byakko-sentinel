@@ -1064,6 +1064,19 @@ export function localizeFinding(
       };
     }
 
+    case "WIN_SEC_THIRD_PARTY_AV_ACTIVE": {
+      const products = strArrayParam(p, "products").join(", ");
+      return {
+        title: `Активна защита в реальном времени стороннего антивируса (${products})`,
+        description:
+          "Защита в реальном времени Microsoft Defender уступила управление активному стороннему антивирусу, зарегистрированному в Центре безопасности Windows (`root/SecurityCenter2`).",
+        potentialImpact:
+          "Активное сканирование стороннего антивируса защищает систему от вредоносного ПО, пока Defender находится в пассивном режиме.",
+        recommendedAction:
+          "Поддерживайте сторонний антивирус и его базы угроз в актуальном состоянии.",
+      };
+    }
+
     case "WIN_SEC_DEFENDER_DISABLED":
       return {
         title: "Защита в реальном времени Microsoft Defender отключена",
@@ -1241,6 +1254,486 @@ export function localizeFinding(
           "Периодически удаляйте неиспользуемые программы и обновляйте стороннее ПО (например, через `winget upgrade`).",
       };
     }
+
+    // ─── Android (Smartphones & Android TV) ──────────────────────────────────
+    case "AND_VPN_ACTIVE": {
+      const interfaces = strParam(p, "interfaces");
+      return {
+        title: "Обнаружен активный VPN-туннель",
+        description: `Обнаружены активные интерфейсы VPN: ${interfaces}.`,
+        potentialImpact:
+          "Трафик направляется через VPN-туннель; убедитесь, что вы доверяете провайдеру VPN.",
+        recommendedAction:
+          "Действий не требуется, если вы намеренно включили VPN или локальный VPN-файрвол.",
+      };
+    }
+
+    case "AND_VPN_NONE":
+      return {
+        title: "Активный VPN-туннель не обнаружен",
+        description:
+          "Активных VPN-интерфейсов (`tun`/`wg`/`ppp`) на устройстве не найдено.",
+        potentialImpact:
+          "В незащищённых Wi-Fi сетях защита трафика опирается на TLS приложений и Private DNS.",
+        recommendedAction:
+          "Используйте Private DNS или доверенный VPN при подключении к публичным Wi-Fi сетям.",
+      };
+
+    case "AND_PRIVATE_DNS_STRICT": {
+      const host = strParam(p, "host");
+      return {
+        title: "Включён строгий Private DNS (DNS-over-TLS)",
+        description: `На устройстве настроен шифрованный Private DNS: \`${host}\`.`,
+        potentialImpact:
+          "DNS-запросы шифруются и защищены от перехвата и подмены в локальной сети.",
+        recommendedAction:
+          "Оставьте Private DNS включённым с доверенным резолвером.",
+      };
+    }
+
+    case "AND_PRIVATE_DNS_AUTO":
+      return {
+        title: "Private DNS работает в автоматическом режиме",
+        description:
+          "Android использует шифрованный DNS автоматически, если его поддерживает текущая сеть.",
+        potentialImpact:
+          "При подключении к сетям без поддержки DoT запросы откатываются на незашифрованный DNS.",
+        recommendedAction:
+          "Для максимальной защиты укажите конкретный хост Private DNS в «Настройки -> Сеть и интернет -> Персональный DNS-сервер».",
+      };
+
+    case "AND_PRIVATE_DNS_OFF":
+      return {
+        title: "Private DNS (DNS-over-TLS) отключён",
+        description:
+          "На устройстве явно отключён Персональный DNS (`private_dns_mode=off`).",
+        potentialImpact:
+          "Открытые DNS-запросы могут просматриваться или подменяться в локальной Wi-Fi/LAN сети.",
+        recommendedAction:
+          "Включите Private DNS (Авто или доверенный DoT-сервер) в «Настройки -> Сеть и интернет -> Персональный DNS-сервер».",
+      };
+
+    case "AND_HTTP_PROXY_SET": {
+      const proxy = strParam(p, "proxy");
+      return {
+        title: `Настроен глобальный HTTP-прокси (${proxy})`,
+        description: `В системе задан общесистемный HTTP-прокси: \`${proxy}\`.`,
+        potentialImpact:
+          "Сторонний или неожиданный прокси может перехватывать и модифицировать сетевой трафик устройства.",
+        recommendedAction:
+          "Проверьте настройки Wi-Fi / сети и удалите прокси, если вы не настраивали его намеренно.",
+      };
+    }
+
+    case "AND_FIREWALL_UNAVAILABLE":
+      return {
+        title: "Не удалось проверить сетевую защиту Android",
+        description:
+          "Ограничения песочницы Android не позволили прочитать интерфейсы VPN и настройки Private DNS.",
+        potentialImpact:
+          "Состояние VPN, Private DNS и прокси не удалось подтвердить автоматически.",
+        recommendedAction:
+          "Проверьте вручную раздел «Настройки -> Сеть и интернет» (VPN, Private DNS, прокси Wi-Fi).",
+      };
+
+    case "AND_PATCH_STALE": {
+      const patch = strParam(p, "patch");
+      const days = numParam(p, "days");
+      return {
+        title: `Патч безопасности Android сильно устарел (${patch})`,
+        description: `Уровень патча безопасности \`${patch}\` старше примерно на ${days} дн.`,
+        potentialImpact:
+          "Известные уязвимости Android, медиафреймворка и ядра могут оставаться неисправленными.",
+        recommendedAction:
+          "Установите доступные обновления в «Настройки -> Система -> Обновление системы» либо изолируйте устаревшую ТВ-приставку в отдельной сети.",
+      };
+    }
+
+    case "AND_PATCH_AGING": {
+      const patch = strParam(p, "patch");
+      const days = numParam(p, "days");
+      return {
+        title: `Патч безопасности Android устаревает (${patch})`,
+        description: `Уровень патча безопасности \`${patch}\` вышел ${days} дн. назад (более 90 дней).`,
+        potentialImpact:
+          "Последние ежемесячные исправления безопасности могут быть ещё не установлены.",
+        recommendedAction:
+          "Проверьте «Настройки -> Система -> Обновление системы» и обновления системы Google Play.",
+      };
+    }
+
+    case "AND_PATCH_CURRENT": {
+      const patch = strParam(p, "patch");
+      const days = numParam(p, "days");
+      return {
+        title: `Патч безопасности Android актуален (${patch})`,
+        description: `Установлен патч безопасности \`${patch}\` (${days} дн. назад).`,
+        potentialImpact: "Применены актуальные бюллетени безопасности Android.",
+        recommendedAction:
+          "Продолжайте устанавливать ежемесячные обновления ОС и Google Play.",
+      };
+    }
+
+    case "AND_OS_EOL": {
+      const release = strParam(p, "release");
+      const sdk = numParam(p, "sdk");
+      return {
+        title: `Версия Android ${release} (API ${sdk}) снята с поддержки`,
+        description: `Устройство работает на Android ${release} (API ${sdk}), для которой прекращены исправления безопасности AOSP.`,
+        potentialImpact:
+          "Накопленные уязвимости платформы повышают риск компрометации, особенно на ТВ-приставках.",
+        recommendedAction:
+          "Обновите устройство до поддерживаемой версии Android или изолируйте устаревшую ТВ-приставку в гостевом VLAN.",
+      };
+    }
+
+    case "AND_BUILD_NON_USER": {
+      const buildType = strParam(p, "buildType");
+      return {
+        title: `Обнаружена отладочная сборка прошивки (${buildType})`,
+        description: `Прошивка сообщает \`ro.build.type=${buildType}\` вместо релизной \`user\`.`,
+        potentialImpact:
+          "Сборки `userdebug`/`eng` ослабляют ограничения отладки и изоляцию привилегий.",
+        recommendedAction:
+          "Используйте официальную стабильную прошивку типа `user` от доверенного производителя.",
+      };
+    }
+
+    case "AND_BUILD_TEST_KEYS":
+      return {
+        title: "Прошивка подписана тестовыми ключами AOSP (test-keys)",
+        description:
+          "Свойство `ro.build.tags` содержит `test-keys` — публично известные тестовые ключи подписи.",
+        potentialImpact:
+          "Отсутствуют криптографические гарантии подлинности прошивки от производителя.",
+        recommendedAction:
+          "Проверьте происхождение прошивки; для повседневного использования предпочтительны сборки с `release-keys`.",
+      };
+
+    case "AND_ADB_TCP_ENABLED": {
+      const port = numParam(p, "port");
+      return {
+        title: `Включён сетевой ADB по TCP (порт ${port})`,
+        description: `Служба отладки Android Debug Bridge принимает подключения по сети на TCP-порту ${port}.`,
+        potentialImpact:
+          "Любое устройство в вашей Wi-Fi/LAN сети может удалённо устанавливать APK и выполнять команды через ADB (частая критическая уязвимость Android TV-приставок).",
+        recommendedAction:
+          "Немедленно отключите «Сетевую отладку» / «Отладку по Wi-Fi/TCP» в меню «Для разработчиков».",
+      };
+    }
+
+    case "AND_ADB_USB_ENABLED":
+      return {
+        title: "Включена отладка по USB (ADB)",
+        description:
+          "В настройках разработчика активна отладка по USB (`adb_enabled=1`).",
+        potentialImpact:
+          "Расширяет поверхность атаки при подключении к недоверенным ПК или зарядным станциям.",
+        recommendedAction:
+          "Отключите «Отладку по USB» в «Настройки -> Для разработчиков», когда она не нужна.",
+      };
+
+    case "AND_ADB_WIFI_ENABLED":
+      return {
+        title: "Включена беспроводная отладка (ADB over Wi-Fi)",
+        description:
+          "На устройстве активен режим беспроводной отладки (`adb_wifi_enabled=1`).",
+        potentialImpact:
+          "Открывает локальную сетевую точку отладки в текущей сети Wi-Fi.",
+        recommendedAction:
+          "Отключите «Беспроводную отладку» в «Для разработчиков» после завершения работы.",
+      };
+
+    case "AND_DEV_OPTIONS_ENABLED":
+      return {
+        title: "Включён режим «Для разработчиков»",
+        description:
+          "Меню параметров разработчика разблокировано (`development_settings_enabled=1`).",
+        potentialImpact:
+          "Упрощает включение отладки и подмены геолокации при физическом доступе к устройству.",
+        recommendedAction:
+          "Отключите режим разработчика, если не используете его регулярно.",
+      };
+
+    case "AND_REMOTE_DEBUG_DISABLED":
+      return {
+        title: "Удалённая и USB-отладка ADB отключены",
+        description:
+          "Активных служб USB ADB, Wireless ADB и сетевого TCP ADB не обнаружено.",
+        potentialImpact: "Поверхность атаки через интерфейсы отладки сведена к минимуму.",
+        recommendedAction: "Держите отладку ADB отключённой при обычном использовании.",
+      };
+
+    case "AND_REMOTE_DEBUG_UNAVAILABLE":
+      return {
+        title: "Не удалось проверить настройки отладки ADB",
+        description:
+          "Ограничения песочницы Android не позволили прочитать глобальные настройки ADB.",
+        potentialImpact:
+          "Невозможно автоматически подтвердить, что USB/Wi-Fi отладка выключена.",
+        recommendedAction:
+          "Проверьте вручную раздел «Настройки -> Система -> Для разработчиков».",
+      };
+
+    case "AND_NETWORK_PROC_RESTRICTED":
+      return {
+        title: "Таблица сокетов защищена песочницей SELinux Android",
+        description:
+          "Данная версия Android запрещает непривилегированным приложениям чтение системной таблицы `/proc/net/tcp*`.",
+        potentialImpact:
+          "Это штатный механизм защиты приватности Android: порты других приложений скрыты от песочницы.",
+        recommendedAction:
+          "Действий не требуется. Проверьте модули «ADB» и «Сетевая защита» для оценки рисков.",
+      };
+
+    case "AND_ACCESSIBILITY_SERVICES_ENABLED": {
+      const count = numParam(p, "count");
+      return {
+        title: `Активны службы специальных возможностей (${count})`,
+        description: `Включено служб Accessibility: ${count}. Они имеют право читать содержимое экрана и имитировать нажатия.`,
+        potentialImpact:
+          "Вредоносные приложения часто используют службы специальных возможностей для кражи паролей, 2FA и скрытого управления устройством.",
+        recommendedAction:
+          "Откройте «Настройки -> Специальные возможности» и отключите незнакомые или неиспользуемые службы.",
+      };
+    }
+
+    case "AND_ACCESSIBILITY_NONE":
+      return {
+        title: "Сторонние службы специальных возможностей не активны",
+        description: "Активных служб Accessibility не обнаружено.",
+        potentialImpact:
+          "Снижается риск скрытого перехвата экрана и автоматических нажатий.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "AND_NOTIF_LISTENERS_ENABLED": {
+      const count = numParam(p, "count");
+      return {
+        title: `Активны службы чтения уведомлений (${count})`,
+        description: `${count} служб(ы) имеют доступ к чтению входящих уведомлений (включая коды 2FA/SMS).`,
+        potentialImpact:
+          "Приложения с доступом к уведомлениям могут читать одноразовые коды подтверждения и личные сообщения.",
+        recommendedAction:
+          "Проверьте «Настройки -> Уведомления -> Доступ к уведомлениям» и отзовите лишние разрешения.",
+      };
+    }
+
+    case "AND_STARTUP_UNAVAILABLE":
+      return {
+        title: "Не удалось проверить службы Accessibility и уведомлений",
+        description:
+          "Ограничения песочницы Android не позволили прочитать настройки `secure`.",
+        potentialImpact:
+          "Активные службы специальных возможностей не проверены автоматически.",
+        recommendedAction:
+          "Проверьте вручную разделы «Специальные возможности» и «Доступ к уведомлениям».",
+      };
+
+    case "AND_ROOT_DETECTED":
+      return {
+        title: "Обнаружены признаки Root-доступа (`su` / Magisk)",
+        description:
+          "В стандартных системных каталогах найдены бинарники `su` или индикаторы Magisk.",
+        potentialImpact:
+          "Root-доступ обходит изоляцию приложений Android; скомпрометированное приложение с правами root получает полный контроль над устройством.",
+        recommendedAction:
+          "Убедитесь, что root получен вами осознанно и строго контролируйте выдачу прав суперпользователя.",
+      };
+
+    case "AND_NO_ROOT_DETECTED":
+      return {
+        title: "Признаков Root-доступа (`su`) не обнаружено",
+        description:
+          "Стандартные бинарники `su` и индикаторы Magisk в системных путях не найдены.",
+        potentialImpact: "Базовая изоляция привилегий приложений Android сохранена.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "AND_LOCKSCREEN_SECURE":
+      return {
+        title: "Блокировка экрана настроена",
+        description:
+          "На устройстве включена защита экрана (PIN-код, пароль, графический ключ или биометрия).",
+        potentialImpact:
+          "Защищает приложения, токены и личные данные при физическом доступе к устройству.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "AND_LOCKSCREEN_NONE":
+      return {
+        title: "Не настроена защищённая блокировка экрана",
+        description:
+          "На устройстве отсутствует PIN-код, пароль или биометрическая блокировка экрана.",
+        potentialImpact:
+          "Любой человек, взявший телефон в руки, сразу получит доступ ко всем приложениям, сообщениям и кодам 2FA.",
+        recommendedAction:
+          "Установите PIN-код, пароль или отпечаток пальца в «Настройки -> Безопасность -> Блокировка экрана».",
+      };
+
+    case "AND_RO_DEBUGGABLE_ENABLED":
+      return {
+        title: "Включено свойство `ro.debuggable=1`",
+        description:
+          "Прошивка разрешает подключение отладчиков к процессам и ослабляет защиту ADB.",
+        potentialImpact:
+          "Существенно ослабляет изоляцию процессов и облегчает извлечение данных из памяти.",
+        recommendedAction: "Используйте релизную прошивку с `ro.debuggable=0`.",
+      };
+
+    case "AND_RO_SECURE_DISABLED":
+      return {
+        title: "Отключено свойство `ro.secure=0` (adbd работает от root)",
+        description:
+          "Параметр `ro.secure=0` означает, что демон ADB запускается с правами суперпользователя.",
+        potentialImpact:
+          "Любое подключение по ADB немедленно даёт полный root-доступ к устройству.",
+        recommendedAction:
+          "Смените небезопасную прошивку (часто встречается на несертифицированных ТВ-приставках) или отключите ADB и изолируйте устройство.",
+      };
+
+    case "AND_UNKNOWN_SOURCES_LEGACY":
+      return {
+        title: "Разрешена установка из неизвестных источников",
+        description:
+          "Устаревший глобальный флаг `install_non_market_apps=1` разрешает установку APK вне официальных магазинов.",
+        potentialImpact: "Повышает риск случайной установки вредоносных APK.",
+        recommendedAction:
+          "Отключите установку из неизвестных источников, когда не устанавливаете проверенные APK.",
+      };
+
+    case "AND_SELINUX_ENFORCING":
+      return {
+        title: "SELinux работает в режиме Enforcing",
+        description:
+          "Мандатный контроль доступа SELinux активно блокирует нарушения политик песочницы.",
+        potentialImpact:
+          "Сдерживает скомпрометированные приложения и системные службы в строгих доменах.",
+        recommendedAction: "Сохраняйте режим SELinux Enforcing.",
+      };
+
+    case "AND_SELINUX_PERMISSIVE":
+      return {
+        title: "SELinux переведён в режим Permissive или отключён",
+        description:
+          "Нарушения политик SELinux не блокируются системой.",
+        potentialImpact:
+          "Критически ослабляет песочницу приложений и защиту от эксплойтов ядра.",
+        recommendedAction:
+          "Восстановите официальную прошивку с активным режимом SELinux Enforcing.",
+      };
+
+    case "AND_VERIFIED_BOOT_GREEN":
+      return {
+        title: "Android Verified Boot (AVB) в статусе Green",
+        description:
+          "Загружен криптографически проверенный образ ОС производителя при заблокированном загрузчике.",
+        potentialImpact: "Защищает системные разделы от скрытой подмены.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "AND_VERIFIED_BOOT_COMPROMISED": {
+      const state = strParam(p, "state");
+      return {
+        title: `Android Verified Boot не в статусе Green (${state})`,
+        description: `Состояние Verified Boot: \`${state}\` (ожидается \`green\` на заблокированной официальной прошивке).`,
+        potentialImpact:
+          "Системные разделы могут быть изменены, не подписаны или загружены с разблокированным загрузчиком.",
+        recommendedAction:
+          "Убедитесь, что вы сами разблокировали загрузчик или устанавливали кастомную прошивку.",
+      };
+    }
+
+    case "AND_BOOTLOADER_LOCKED":
+      return {
+        title: "Загрузчик (Bootloader) заблокирован",
+        description: "Устройство сообщает `ro.boot.flash.locked=1`.",
+        potentialImpact: "Предотвращает несанкционированную прошивку системных разделов.",
+        recommendedAction: "Держите загрузчик заблокированным при повседневной работе.",
+      };
+
+    case "AND_BOOTLOADER_UNLOCKED":
+      return {
+        title: "Загрузчик (Bootloader) разблокирован",
+        description: "Устройство сообщает `ro.boot.flash.locked=0`.",
+        potentialImpact:
+          "Злоумышленник с физическим доступом может прошить модифицированный образ загрузки или recovery.",
+        recommendedAction:
+          "Заблокируйте загрузчик, если используете официальную подписанную прошивку.",
+      };
+
+    case "AND_ENCRYPTION_ENABLED": {
+      const type = strParam(p, "type");
+      return {
+        title: `Шифрование хранилища включено (${type})`,
+        description: `Пользовательские данные зашифрованы (\`ro.crypto.state=encrypted\`, тип: \`${type}\`).`,
+        potentialImpact: "Защищает данные на накопителе при утере или краже устройства.",
+        recommendedAction:
+          "На смартфонах используйте надёжный PIN-код или пароль блокировки экрана.",
+      };
+    }
+
+    case "AND_ENCRYPTION_DISABLED":
+      return {
+        title: "Шифрование хранилища отключено",
+        description:
+          "Свойство `ro.crypto.state` указывает, что пользовательский раздел не зашифрован.",
+        potentialImpact:
+          "Сохранённые токены, аккаунты и личные данные можно прочитать напрямую из флеш-памяти.",
+        recommendedAction:
+          "Включите шифрование устройства в «Настройки -> Безопасность» и не храните критичные аккаунты на незашифрованных ТВ-приставках.",
+      };
+
+    case "AND_PLAY_PROTECT_DISABLED":
+      return {
+        title: "Проверка приложений (Play Protect) отключена",
+        description:
+          "Параметр `package_verifier_enable=0` отключает автоматическую проверку устанавливаемых APK.",
+        potentialImpact:
+          "Потенциально вредоносные приложения не будут проверяться при установке.",
+        recommendedAction:
+          "Включите Google Play Защиту (Play Protect) в настройках Google Play.",
+      };
+
+    case "AND_PLAY_PROTECT_ENABLED":
+      return {
+        title: "Проверка приложений (Play Protect) включена",
+        description:
+          "Системная проверка устанавливаемых пакетов Android активна.",
+        potentialImpact: "Обеспечивает базовую проверку устанавливаемых приложений на вредоносный код.",
+        recommendedAction: "Оставьте Play Protect включённой.",
+      };
+
+    case "AND_ADB_VERIFY_DISABLED":
+      return {
+        title: "Отключена проверка приложений, устанавливаемых через ADB",
+        description: "Параметр `verifier_verify_adb_installs=0`.",
+        potentialImpact: "APK, передаваемые через ADB, минуют системную проверку безопасности.",
+        recommendedAction:
+          "Включите «Проверка приложений по USB» в меню «Для разработчиков».",
+      };
+
+    case "AND_APPS_INVENTORY": {
+      const count = numParam(p, "count");
+      return {
+        title: `Проинвентаризировано сторонних приложений: ${count}`,
+        description: `Обнаружено видимых пользовательских пакетов Android: ${count}.`,
+        potentialImpact:
+          "Регулярный пересмотр установленных приложений помогает вовремя удалять лишнее или сомнительное ПО.",
+        recommendedAction:
+          "Удалите приложения, которыми вы не пользуетесь или которым не доверяете.",
+      };
+    }
+
+    case "AND_APPS_UNAVAILABLE":
+      return {
+        title: "Не удалось проверить настройки проверки приложений",
+        description:
+          "Ограничения песочницы Android не позволили прочитать статус Play Protect и список пакетов.",
+        potentialImpact: "Гигиена приложений не подтверждена автоматически.",
+        recommendedAction:
+          "Проверьте вручную Play Protect и список установленных приложений в «Настройки -> Приложения».",
+      };
 
     default:
       return {

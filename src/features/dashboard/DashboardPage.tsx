@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
   Copy,
+  ExternalLink,
   KeyRound,
   Loader2,
   Play,
   RotateCcw,
   Shield,
+  X,
 } from "lucide-react";
+import { openAndroidSystemSettings } from "@/shared/api/sentinelApi";
 import { useI18n } from "@/shared/i18n";
 import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type {
@@ -18,6 +22,8 @@ import type {
   Severity,
   StorageStats,
 } from "@/shared/types";
+import { AndroidSelfCheckPanel } from "@/shared/ui/AndroidSelfCheckPanel";
+import { useBackHandler } from "@/shared/ui/backNavigation";
 import { Badge } from "@/shared/ui/Primitives";
 import { DarkSelect, InlineCodeText } from "@/shared/ui/Controls";
 import {
@@ -49,6 +55,7 @@ interface DashboardPageProps {
   canRunAudit: boolean;
   onRunFullAudit: () => void;
   onOpenElevatedAudit: () => void;
+  onAuditUpdated?: (audit: AuditRun) => void;
 }
 
 function statusDotClass(finding: Finding): string {
@@ -77,6 +84,7 @@ export function DashboardPage({
   canRunAudit,
   onRunFullAudit,
   onOpenElevatedAudit,
+  onAuditUpdated,
 }: DashboardPageProps) {
   const { t, locale } = useI18n();
   const sys = latestAudit?.systemInfo ?? appInfo?.systemInfo;
@@ -87,7 +95,32 @@ export function DashboardPage({
   const [sevFilter, setSevFilter] = useState<"all" | Severity>("all");
   const [moduleFilter, setModuleFilter] = useState<"all" | ModuleId>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const isAndroid = sys?.osFamily === "android";
+  const isWindows = sys?.osFamily === "windows";
+
+  useBackHandler(mobileDetailOpen, () => setMobileDetailOpen(false));
+
+  function androidSettingsSectionForModule(mod: ModuleId): string {
+    switch (mod) {
+      case "ssh":
+        return "developer";
+      case "startup":
+        return "accessibility";
+      case "firewall":
+      case "network":
+        return "network";
+      case "applications":
+        return "apps";
+      case "permissions":
+      case "security_config":
+      case "updates":
+      default:
+        return "security";
+    }
+  }
 
   const allFindings = useMemo(() => {
     if (!latestAudit) return [];
@@ -173,17 +206,17 @@ export function DashboardPage({
   }
 
   return (
-    <div className="flex flex-1 flex-col min-h-0">
-      {/* Horizontal Telemetry Ribbon (4 hairline cells — replaces puffy KPI cards) */}
+    <div className="flex flex-1 flex-col min-h-0 overflow-y-auto lg:overflow-hidden">
+      {/* Horizontal Telemetry Ribbon (1-col portrait mobile, 2-col tablet, 4-col desktop/TV) */}
       <section
         aria-label={t("dashboard.overallScore")}
-        className="grid shrink-0 grid-cols-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] lg:grid-cols-4"
+        className="grid shrink-0 grid-cols-1 sm:grid-cols-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] lg:grid-cols-4"
       >
-        <div className="flex flex-col gap-1 border-b border-r border-[var(--byakko-border)] px-5 py-3 lg:border-b-0">
-          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
-            <span>{t("dashboard.overallScore")}</span>
+        <div className="flex flex-col gap-1.5 border-b border-[var(--byakko-border)] px-4 py-3 sm:border-r lg:border-b-0 lg:px-5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--byakko-text-muted)]">
+            <span className="truncate">{t("dashboard.overallScore")}</span>
             {latestAudit && (
-              <span className="font-mono text-[var(--byakko-text-secondary)]">
+              <span className="shrink-0 font-mono text-[11px] normal-case text-[var(--byakko-text-secondary)]">
                 {formatDuration(latestAudit.durationMs)}
               </span>
             )}
@@ -202,7 +235,7 @@ export function DashboardPage({
               / {score?.maxScore ?? 100}
             </span>
           </div>
-          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
+          <div className="mt-0.5 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
             <div
               className={`h-full transition-all duration-300 ${scoreBarColorClass(
                 score?.score ?? null,
@@ -212,10 +245,10 @@ export function DashboardPage({
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 border-b border-[var(--byakko-border)] px-5 py-3 lg:border-b-0 lg:border-r">
-          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
-            <span>{t("dashboard.coverage")}</span>
-            <span className="font-mono">
+        <div className="flex flex-col gap-1.5 border-b border-[var(--byakko-border)] px-4 py-3 lg:border-b-0 lg:border-r lg:px-5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--byakko-text-muted)]">
+            <span className="truncate">{t("dashboard.coverage")}</span>
+            <span className="shrink-0 font-mono text-[11px] normal-case text-[var(--byakko-text-secondary)]">
               {score ? `${score.passedCount} ${t("findings.goodLabel")}` : "—"}
             </span>
           </div>
@@ -229,7 +262,7 @@ export function DashboardPage({
                 : t("dashboard.noAuditYet")}
             </span>
           </div>
-          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
+          <div className="mt-0.5 h-[3px] w-full overflow-hidden rounded-full bg-[var(--byakko-border)]">
             <div
               className="h-full bg-[var(--byakko-accent)] transition-all duration-300"
               style={{ width: `${score?.coveragePercent ?? 0}%` }}
@@ -237,16 +270,18 @@ export function DashboardPage({
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 border-r border-[var(--byakko-border)] px-5 py-3">
-          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
-            <span>{t("dashboard.priorityFindings")}</span>
-            <span className="font-mono">{t("common.localOnly")}</span>
+        <div className="flex flex-col gap-1.5 border-b border-[var(--byakko-border)] px-4 py-3 sm:border-b-0 sm:border-r lg:px-5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--byakko-text-muted)]">
+            <span className="truncate">{t("dashboard.priorityFindings")}</span>
+            <span className="shrink-0 font-mono text-[11px] normal-case text-[var(--byakko-text-secondary)]">
+              {t("common.localOnly")}
+            </span>
           </div>
-          <div className="flex items-baseline gap-2.5 text-xs text-[var(--byakko-text-secondary)]">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs text-[var(--byakko-text-secondary)]">
             <span className="text-xl font-semibold tabular-nums text-[var(--byakko-error)]">
               {score ? critHigh : "—"}
             </span>
-            <span className="truncate">
+            <span>
               {t("severity.critical")} ·{" "}
               <strong className="tabular-nums text-[var(--byakko-warning)]">
                 {score ? warnCount : "—"}
@@ -259,10 +294,10 @@ export function DashboardPage({
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 px-5 py-3">
-          <div className="flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
-            <span>{t("dashboard.hostInformation")}</span>
-            <span className="font-mono">
+        <div className="flex flex-col gap-1 px-4 py-3 lg:px-5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--byakko-text-muted)]">
+            <span className="truncate">{t("dashboard.hostInformation")}</span>
+            <span className="shrink-0 font-mono text-[11px] normal-case text-[var(--byakko-text-secondary)]">
               {latestAudit
                 ? formatTimestamp(latestAudit.completedAt, locale)
                 : t("common.never")}
@@ -305,9 +340,9 @@ export function DashboardPage({
           </button>
         </div>
       ) : (
-        <div className="grid flex-1 min-h-0 grid-cols-1 lg:grid-cols-[1fr_370px]">
+        <div className="flex flex-1 flex-col lg:grid lg:min-h-0 lg:grid-cols-[1fr_370px]">
           {/* Left Pane: Inline Findings Filters + List + 2x4 Module Matrix */}
-          <div className="overflow-y-auto border-r border-[var(--byakko-border)] bg-[var(--byakko-surface)]">
+          <div className="lg:overflow-y-auto lg:border-r border-[var(--byakko-border)] bg-[var(--byakko-surface)]">
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-5 py-2.5">
               <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-secondary)]">
                 {t("overview.findingsSection")}
@@ -409,20 +444,24 @@ export function DashboardPage({
                       key={finding.id}
                       role="button"
                       tabIndex={0}
-                      onClick={() => setSelectedId(finding.id)}
+                      onClick={() => {
+                        setSelectedId(finding.id);
+                        setMobileDetailOpen(true);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           setSelectedId(finding.id);
+                          setMobileDetailOpen(true);
                         }
                       }}
-                      className={`grid grid-cols-[84px_1fr] xl:grid-cols-[84px_1fr_auto] items-center gap-3 border-b border-[var(--byakko-border)] px-5 py-2.5 cursor-pointer transition-colors ${
+                      className={`flex flex-col gap-1.5 sm:grid sm:grid-cols-[124px_1fr] xl:grid-cols-[124px_1fr_auto] sm:items-center sm:gap-3 border-b border-[var(--byakko-border)] px-4 sm:px-5 py-2.5 cursor-pointer transition-colors ${
                         isSelected
                           ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
                           : "hover:bg-[var(--byakko-surface-hover)]"
                       }`}
                     >
-                      <div className="flex items-center">
+                      <div className="flex items-center shrink-0">
                         <Badge
                           tone={
                             finding.status === "pass"
@@ -433,7 +472,7 @@ export function DashboardPage({
                           }
                         >
                           <span
-                            className={`h-[6px] w-[6px] rounded-full ${statusDotClass(finding)}`}
+                            className={`h-[6px] w-[6px] shrink-0 rounded-full ${statusDotClass(finding)}`}
                           />
                           <span>
                             {finding.status === "pass"
@@ -446,7 +485,7 @@ export function DashboardPage({
                       </div>
 
                       <div className="min-w-0">
-                        <div className="truncate text-[13px] font-medium text-[var(--byakko-text-primary)]">
+                        <div className="text-[13px] font-medium leading-snug text-[var(--byakko-text-primary)] break-words sm:truncate">
                           {loc.title}
                         </div>
                         <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--byakko-text-muted)]">
@@ -532,8 +571,52 @@ export function DashboardPage({
             </div>
           </div>
 
-          {/* Right Pane: Permanent Contextual Finding Inspector */}
-          <aside className="overflow-y-auto bg-[var(--byakko-bg)] p-5">
+          {/* Right Pane (Desktop/TV lg+) OR Full-Screen Swipeable Detail Sheet (Mobile < lg) */}
+          <aside
+            onTouchStart={(e) => {
+              const t0 = e.touches[0];
+              if (t0) {
+                touchStartRef.current = { x: t0.clientX, y: t0.clientY };
+              }
+            }}
+            onTouchEnd={(e) => {
+              const start = touchStartRef.current;
+              const t1 = e.changedTouches[0];
+              touchStartRef.current = null;
+              if (!start || !t1) return;
+              const dx = t1.clientX - start.x;
+              const dy = Math.abs(t1.clientY - start.y);
+              if (dx > 70 && dx > dy * 1.5) {
+                setMobileDetailOpen(false);
+              }
+            }}
+            className={`${
+              mobileDetailOpen
+                ? "fixed inset-0 z-50 flex flex-col bg-[var(--byakko-bg)] lg:static lg:z-auto"
+                : "hidden lg:flex lg:flex-col"
+            } lg:overflow-y-auto lg:bg-[var(--byakko-bg)]`}
+          >
+            {/* Mobile Full-Screen Sheet Top Bar (Back + Close) */}
+            <div className="safe-area-top flex lg:hidden shrink-0 items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setMobileDetailOpen(false)}
+                className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{t("common.back")}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("common.close")}
+                onClick={() => setMobileDetailOpen(false)}
+                className="grid h-8 w-8 place-items-center rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] text-[var(--byakko-text-secondary)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 safe-area-bottom">
             {!selectedFinding || !selectedLocalized ? (
               <div className="py-10 text-center text-xs text-[var(--byakko-text-muted)]">
                 {t("overview.selectFindingHint")}
@@ -616,20 +699,54 @@ export function DashboardPage({
                   </div>
                 </div>
 
-                {(selectedFinding.requiresElevation ||
-                  selectedFinding.status === "inconclusive") && (
-                  <button
-                    type="button"
-                    disabled={runningAudit || !canRunAudit}
-                    onClick={onOpenElevatedAudit}
-                    className="inline-flex items-center justify-center gap-2 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>{t("privileged.auditButton")}</span>
-                  </button>
+                {isAndroid ? (
+                  selectedFinding.status === "inconclusive" ? (
+                    <AndroidSelfCheckPanel
+                      finding={selectedFinding}
+                      auditId={latestAudit?.id}
+                      onAuditUpdated={onAuditUpdated}
+                    />
+                  ) : (
+                    selectedFinding.status !== "pass" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openAndroidSystemSettings(
+                            androidSettingsSectionForModule(
+                              selectedFinding.module,
+                            ),
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-2 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] cursor-pointer"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>{t("android.openSystemSettings")}</span>
+                      </button>
+                    )
+                  )
+                ) : (
+                  (selectedFinding.requiresElevation ||
+                    selectedFinding.status === "inconclusive") && (
+                    <button
+                      type="button"
+                      disabled={runningAudit || !canRunAudit}
+                      onClick={onOpenElevatedAudit}
+                      className="inline-flex items-center justify-center gap-2 rounded-[5px] bg-[var(--byakko-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>
+                        {t(
+                          isWindows
+                            ? "privileged.winAuditButton"
+                            : "privileged.auditButton",
+                        )}
+                      </span>
+                    </button>
+                  )
                 )}
               </div>
             )}
+            </div>
           </aside>
         </div>
       )}

@@ -17,6 +17,8 @@ interface LayoutProps {
   onSelectSection: (section: NavigationSection) => void;
   runningAudit: boolean;
   canRunAudit: boolean;
+  osFamily?: string;
+  isTv?: boolean;
   onRunFullAudit: () => void;
   onOpenElevatedAudit: () => void;
   children: React.ReactNode;
@@ -37,12 +39,16 @@ export function Layout({
   onSelectSection,
   runningAudit,
   canRunAudit,
+  osFamily,
+  isTv = false,
   onRunFullAudit,
   onOpenElevatedAudit,
   children,
 }: LayoutProps) {
   const { t } = useI18n();
   const [navExpanded, setNavExpanded] = useState(false);
+  const isAndroid = osFamily === "android";
+  const isWindows = osFamily === "windows";
 
   const activeLabelKey =
     activeSection === "settings"
@@ -51,12 +57,16 @@ export function Layout({
         "nav.dashboard");
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--byakko-bg)] text-[var(--byakko-text-primary)]">
-      {/* Top Application Header (46px) */}
-      <header className="flex h-[46px] shrink-0 items-center justify-between border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] pr-4">
-        <div className="flex h-full items-center">
-          {/* Hamburger slot aligned directly above the 56px navigation rail */}
-          <div className="flex h-full w-[56px] shrink-0 items-center justify-center border-r border-[var(--byakko-border)]">
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden bg-[var(--byakko-bg)] text-[var(--byakko-text-primary)] ${
+        isTv ? "p-4" : ""
+      }`}
+    >
+      {/* Top Application Header */}
+      <header className="safe-area-top flex min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] pr-3 md:pr-4">
+        <div className="flex h-[46px] items-center min-w-0">
+          {/* Hamburger slot aligned directly above the 56px navigation rail (desktop/tablet/TV) */}
+          <div className="hidden md:flex h-full w-[56px] shrink-0 items-center justify-center border-r border-[var(--byakko-border)]">
             <button
               type="button"
               onClick={() => setNavExpanded((prev) => !prev)}
@@ -73,30 +83,40 @@ export function Layout({
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5 pl-4 min-w-0">
+          <div className="flex items-center gap-2 pl-3 md:pl-4 min-w-0">
             <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border-[1.5px] border-[var(--byakko-accent)] text-[11px] font-bold text-[var(--byakko-accent)]">
               B
             </span>
             <span className="text-[13.5px] font-semibold tracking-[-0.01em] whitespace-nowrap">
               {t("brand.name")}
             </span>
-            <span className="text-[var(--byakko-border)]">/</span>
-            <span className="truncate text-[12.5px] font-medium text-[var(--byakko-text-secondary)]">
+            <span className="hidden sm:inline text-[var(--byakko-border)]">
+              /
+            </span>
+            <span className="hidden sm:inline truncate text-[12.5px] font-medium text-[var(--byakko-text-secondary)]">
               {t(activeLabelKey)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={runningAudit || !canRunAudit}
-            onClick={onOpenElevatedAudit}
-            className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
-            <span>{t("privileged.auditButton")}</span>
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {!isAndroid && (
+            <button
+              type="button"
+              disabled={runningAudit || !canRunAudit}
+              onClick={onOpenElevatedAudit}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+              <span>
+                {t(
+                  isWindows
+                    ? "privileged.winAuditButton"
+                    : "privileged.auditButton",
+                )}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -118,11 +138,11 @@ export function Layout({
         </div>
       </header>
 
-      {/* Main Body: Expandable Left Rail (56px ↔ 204px) + Active View */}
+      {/* Main Body: Expandable Left Rail (md+) + Active View */}
       <div className="flex flex-1 min-h-0">
         <nav
           aria-label="Main navigation"
-          className={`flex shrink-0 flex-col gap-1.5 overflow-hidden border-r border-[var(--byakko-border)] bg-[var(--byakko-bg)] py-2.5 transition-[width] duration-150 ease-out ${
+          className={`hidden md:flex shrink-0 flex-col gap-1.5 overflow-hidden border-r border-[var(--byakko-border)] bg-[var(--byakko-bg)] py-2.5 transition-[width] duration-150 ease-out ${
             navExpanded ? "w-[204px] px-2.5" : "w-[56px] px-[7px]"
           }`}
         >
@@ -202,6 +222,37 @@ export function Layout({
           {children}
         </div>
       </div>
+
+      {/* Compact Bottom Navigation Bar for Smartphones (< md) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="safe-area-bottom grid md:hidden grid-cols-4 shrink-0 border-t border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-1 py-1"
+      >
+        {[
+          ...TOP_NAV_ITEMS,
+          { id: "settings" as NavigationSection, labelKey: "nav.settings", icon: Settings },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectSection(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-[5px] py-1.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                active
+                  ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)] font-semibold"
+                  : "text-[var(--byakko-text-secondary)]"
+              }`}
+            >
+              <Icon className="h-4 w-4" strokeWidth={1.9} />
+              <span className="truncate max-w-full px-1">
+                {t(item.labelKey)}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

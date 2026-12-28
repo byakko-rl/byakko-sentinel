@@ -35,6 +35,11 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install Tauri 2 Ubuntu dependencies
         if: matrix.platform == 'ubuntu-24.04'
         run: |
@@ -67,8 +72,73 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Byakko Sentinel v__VERSION__"
-          releaseBody: "Local-first desktop cybersecurity auditing application for Ubuntu Linux and Windows 10/11."
+          releaseBody: "Local-first cybersecurity auditing application for Ubuntu Linux, Windows 10/11, and Android (Smartphones & Android TV)."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
           args: --bundles ${{ matrix.bundles }}
+
+  publish-android:
+    needs: publish-release
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust stable with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - name: Install Android SDK & NDK components
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Configure Android release signing (when secrets are provided)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          chmod 600 "$RUNNER_TEMP/release.jks"
+          cat <<EOF > src-tauri/gen/android/keystore.properties
+          storeFile=$RUNNER_TEMP/release.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+          chmod 600 src-tauri/gen/android/keystore.properties
+
+      - name: Build universal Android APK (arm64, armv7, x86_64, x86)
+        run: npx tauri android build --apk
+
+      - name: Upload universal Android APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          APK_SRC=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name "*.apk" | head -n 1)
+          APK_DST="Byakko.Sentinel_${VERSION}_universal.apk"
+          cp "$APK_SRC" "$APK_DST"
+          gh release upload "v${VERSION}" "$APK_DST" --clobber

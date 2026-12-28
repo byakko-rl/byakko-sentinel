@@ -11,14 +11,21 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_process::init());
+
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
         .setup(|app| {
             let app_data_dir = app.path().app_data_dir().map_err(|e| {
                 std::io::Error::other(format!("Failed to resolve app data directory: {e}"))
             })?;
+
+            #[cfg(target_os = "android")]
+            crate::platform::android::set_app_files_dir(app_data_dir.clone());
 
             let db_path = app_data_dir.join("sentinel.db");
             let db = Database::open(db_path).map_err(|e| {
@@ -44,6 +51,10 @@ pub fn run() {
             commands::compare_audits,
             commands::export_audit_report,
             commands::list_report_exports,
+            commands::render_audit_report,
+            commands::record_external_report_export,
+            commands::write_rendered_report_file,
+            commands::save_finding_self_check,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Byakko Sentinel");

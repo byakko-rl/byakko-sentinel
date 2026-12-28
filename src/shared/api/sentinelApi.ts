@@ -49,9 +49,90 @@ export async function relaunchApp(): Promise<void> {
   return relaunch();
 }
 
+export interface ByakkoAndroidBridgeApi {
+  refreshTelemetry?: () => string;
+  saveReportToDownloads?: (
+    fileName: string,
+    mimeType: string,
+    content: string,
+  ) => string;
+  shareReport?: (fileName: string, mimeType: string, content: string) => string;
+  openSystemSettings?: (section: string) => boolean;
+}
+
+export function getAndroidBridge(): ByakkoAndroidBridgeApi | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { ByakkoAndroid?: ByakkoAndroidBridgeApi };
+  return w.ByakkoAndroid ?? null;
+}
+
+export function refreshAndroidTelemetry(): void {
+  try {
+    getAndroidBridge()?.refreshTelemetry?.();
+  } catch {
+    // ignore if unavailable
+  }
+}
+
+export function openAndroidSystemSettings(section: string): boolean {
+  try {
+    return Boolean(getAndroidBridge()?.openSystemSettings?.(section));
+  } catch {
+    return false;
+  }
+}
+
+export async function renderAuditReport(
+  auditId: string,
+  format: ReportFormat,
+): Promise<string> {
+  return invoke<string>("render_audit_report", { auditId, format });
+}
+
+export async function recordExternalReportExport(
+  auditId: string,
+  format: ReportFormat,
+  filePath: string,
+  sizeBytes: number,
+): Promise<ReportExportRecord> {
+  return invoke<ReportExportRecord>("record_external_report_export", {
+    auditId,
+    format,
+    filePath,
+    sizeBytes,
+  });
+}
+
+export async function writeRenderedReportFile(
+  auditId: string,
+  format: ReportFormat,
+  destinationPath: string,
+  content: string,
+): Promise<ReportExportRecord> {
+  return invoke<ReportExportRecord>("write_rendered_report_file", {
+    auditId,
+    format,
+    destinationPath,
+    content,
+  });
+}
+
+export async function saveFindingSelfCheck(
+  auditId: string,
+  findingId: string,
+  optionId: string,
+): Promise<AuditRun> {
+  return invoke<AuditRun>("save_finding_self_check", {
+    auditId,
+    findingId,
+    optionId,
+  });
+}
+
 export async function runSecurityAudit(
   modules?: ModuleId[],
 ): Promise<AuditRun> {
+  refreshAndroidTelemetry();
   return invoke<AuditRun>("run_security_audit", {
     modules: modules && modules.length > 0 ? modules : null,
   });
@@ -101,15 +182,23 @@ export async function pickReportSavePath(
   defaultFileName: string,
   format: ReportFormat,
 ): Promise<string | null> {
-  const result = await save({
-    defaultPath: defaultFileName,
-    filters: [
-      format === "json"
-        ? { name: "JSON Report", extensions: ["json"] }
-        : { name: "HTML Report", extensions: ["html", "htm"] },
-    ],
-  });
-  return typeof result === "string" && result.trim().length > 0 ? result : null;
+  try {
+    const result = await save({
+      defaultPath: defaultFileName,
+      filters: [
+        format === "json"
+          ? { name: "JSON Report", extensions: ["json"] }
+          : { name: "HTML Report", extensions: ["html", "htm"] },
+      ],
+    });
+    return typeof result === "string" && result.trim().length > 0
+      ? result
+      : null;
+  } catch {
+    // On Android smartphones & Android TV, native desktop save dialogs are unavailable;
+    // fall back to backend auto-path inside app private exports directory.
+    return "auto";
+  }
 }
 
 export async function exportAuditReport(

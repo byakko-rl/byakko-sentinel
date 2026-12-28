@@ -10,10 +10,13 @@ use crate::models::{
 };
 use crate::platform::{default_platform_provider, detect_basic_system_info};
 use crate::reporting::diff::{compare_audit_runs, AuditComparison};
-use crate::reporting::write_report_to_file;
+use crate::reporting::{
+    render_report_content, write_rendered_content_to_file, write_report_to_file,
+};
 use crate::storage::{repository::SUPPORTED_LANGUAGES, Database};
 use std::path::PathBuf;
 use tauri::State;
+use uuid::Uuid;
 
 #[tauri::command]
 pub fn get_app_info() -> AppResult<AppInfo> {
@@ -146,6 +149,33 @@ pub fn compare_audits(
     Ok(compare_audit_runs(&base, &target))
 }
 
+fn resolve_export_path(
+    db: &Database,
+    audit_id: &str,
+    format: ReportFormat,
+    destination_path: &str,
+) -> AppResult<PathBuf> {
+    let trimmed = destination_path.trim();
+    if trimmed.is_empty() || trimmed == "auto" {
+        let base_dir = db
+            .path()
+            .parent()
+            .ok_or_else(|| AppError::Internal("Database directory not found".to_string()))?
+            .join("exports");
+        std::fs::create_dir_all(&base_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&base_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let short_id = audit_id.get(..8).unwrap_or(audit_id);
+        let ext = format.as_str();
+        Ok(base_dir.join(format!("byakko-sentinel-{short_id}.{ext}")))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
 #[tauri::command]
 pub fn export_audit_report(
     audit_id: String,
@@ -157,7 +187,7 @@ pub fn export_audit_report(
         .get_audit_run(&audit_id)?
         .ok_or_else(|| AppError::NotFound(format!("Audit not found: {audit_id}")))?;
 
-    let path = PathBuf::from(destination_path.trim());
+    let path = resolve_export_path(&db, &audit.id, format, &destination_path)?;
     let record = write_report_to_file(&audit, format, &path)?;
     db.record_report_export(&record)?;
     Ok(record)
@@ -169,4 +199,69 @@ pub fn list_report_exports(
     db: State<'_, Database>,
 ) -> AppResult<Vec<ReportExportRecord>> {
     db.list_report_exports(limit.unwrap_or(50))
+}
+
+#[tauri::command]
+pub fn render_audit_report(
+    audit_id: String,
+    format: ReportFormat,
+    db: State<'_, Database>,
+) -> AppResult<String> {
+    let audit = db
+        .get_audit_run(&audit_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Audit not found: {audit_id}")))?;
+    render_report_content(&audit, format)
+}
+
+#[tauri::command]
+pub fn record_external_report_export(
+    audit_id: String,
+    format: ReportFormat,
+    file_path: String,
+    size_bytes: u64,
+    db: State<'_, Database>,
+) -> AppResult<ReportExportRecord> {
+    let record = ReportExportRecord {
+        id: Uuid::new_v4().to_string(),
+        audit_id,
+        format,
+        file_path,
+        exported_at: chrono::Utc::now().to_rfc3339(),
+        size_bytes,
+    };
+    db.record_report_export(&record)?;
+    Ok(record)
+}
+
+#[tauri::command]
+pub fn save_finding_self_check(
+    audit_id: String,
+    finding_id: String,
+    option_id: String,
+    db: State<'_, Database>,
+) -> AppResult<AuditRun> {
+    if option_id.trim().is_empty() || option_id.len() > 64 {
+        return Err(AppError::Validation(
+            "Invalid self-check option identifier".to_string(),
+        ));
+    }
+    db.save_finding_self_check(&audit_id, &finding_id, option_id.trim())
+}
+
+#[tauri::command]
+pub fn write_rendered_report_file(
+    audit_id: String,
+    format: ReportFormat,
+    destination_path: String,
+    content: String,
+    db: State<'_, Database>,
+) -> AppResult<ReportExportRecord> {
+    if db.get_audit_run(&audit_id)?.is_none() {
+        return Err(AppError::NotFound(format!("Audit not found: {audit_id}")));
+    }
+
+    let path = resolve_export_path(&db, &audit_id, format, &destination_path)?;
+    let record = write_rendered_content_to_file(&audit_id, format, &path, &content)?;
+    db.record_report_export(&record)?;
+    Ok(record)
 }

@@ -30,7 +30,9 @@
     "copied": "Скопировано",
     "all": "Все",
     "clearFilters": "Сбросить фильтры",
-    "durationMs": "мс"
+    "durationMs": "мс",
+    "back": "Назад",
+    "close": "Закрыть"
   },
   "severity": {
     "critical": "Критический",
@@ -83,7 +85,17 @@
     "viewAllFindings": "Все находки",
     "noPriorityIssues": "В последнем аудите не выявлено проблем уровня Fail или Warning.",
     "issuesCount": "проблем: {count}",
-    "checksCount": "проверок: {count}"
+    "checksCount": "проверок: {count}",
+    "moduleHealth": "Модули аудита"
+  },
+  "android": {
+    "openSystemSettings": "Открыть настройки Android",
+    "shareReport": "Поделиться",
+    "retentionHint": "Диапазон: 1–3650 дней. Более старые запуски удаляются автоматически.",
+    "selfCheckTitle": "Самопроверка вручную",
+    "selfCheckImpactLabel": "Потенциальное влияние",
+    "selfCheckActionLabel": "Рекомендуемое действие",
+    "selfCheckSaved": "Сохранено в отчёт"
   },
   "audit": {
     "title": "Аудит безопасности",
@@ -95,6 +107,7 @@
     "selectAll": "Выбрать все",
     "safetyBannerTitle": "Строгий режим только чтения",
     "safetyBannerText": "Byakko Sentinel не изменяет правила брандмауэра, конфигурацию SSH, системные службы или пакеты во время аудита. Проверки, требующие прав root, прозрачно помечаются как частичные или неопределённые.",
+    "winSafetyBannerText": "Byakko Sentinel не изменяет правила Брандмауэра Windows, ключи реестра, службы или установленные программы во время аудита. Проверки, требующие прав администратора, прозрачно помечаются как частичные или неопределённые.",
     "limitationsLabel": "Ограничения проверки",
     "showFindings": "Показать находки",
     "hideFindings": "Скрыть находки",
@@ -133,6 +146,32 @@
         "name": "Приложения и пакеты",
         "description": "Аудит сторонних APT-репозиториев, изоляции Snap (classic/devmode) и широких прав песочницы Flatpak."
       }
+    },
+    "winModules": {
+      "firewall": {
+        "description": "Проверка профилей Брандмауэра Защитника Windows (Domain, Private, Public), политики входящего трафика и VPN-адаптеров."
+      },
+      "updates": {
+        "description": "Проверка службы Центра обновления Windows, политик автообновления, ожидающей перезагрузки и давности последних обновлений."
+      },
+      "ssh": {
+        "description": "Аудит параметров Удалённого рабочего стола (RDP и NLA) и конфигурации сервера OpenSSH в Windows."
+      },
+      "network": {
+        "description": "Анализ слушающих TCP/UDP-портов, сопоставление процессов, выявление чувствительных портов и проверка SMBv1."
+      },
+      "startup": {
+        "description": "Инвентаризация веток реестра HKCU/HKLM Run и папок автозагрузки с выявлением нетипичных или временных путей."
+      },
+      "permissions": {
+        "description": "Проверка политики UAC, состояния встроенной учётной записи Гость и состава локальной группы Администраторы."
+      },
+      "security_config": {
+        "description": "Проверка версии Windows, Microsoft Defender / стороннего антивируса, шифрования BitLocker, UEFI Secure Boot, SmartScreen и защиты LSA."
+      },
+      "applications": {
+        "description": "Аудит политики выполнения PowerShell, режима разработчика Windows и инвентаризация установленных программ."
+      }
     }
   },
   "findings": {
@@ -156,7 +195,7 @@
     "noMatchesDescription": "Измените поисковый запрос или сбросьте фильтры, чтобы увидеть все записанные находки.",
     "component": "Компонент",
     "ruleId": "Правило",
-    "requiresElevation": "Для полной проверки нужны права root",
+    "requiresElevation": "Для полной проверки нужны повышенные права",
     "potentialImpact": "Потенциальное влияние",
     "recommendedAction": "Рекомендуемое действие",
     "technicalEvidence": "Технические доказательства",
@@ -180,6 +219,13 @@
     "closeInspect": "Закрыть",
     "exportJson": "JSON",
     "exportHtml": "HTML",
+    "exportMenu": "Выгрузить",
+    "exportLanguageLabel": "Язык отчёта",
+    "saveHtml": "Сохранить HTML",
+    "saveJson": "Сохранить JSON",
+    "shareHtml": "Поделиться HTML",
+    "shareJson": "Поделиться JSON",
+    "deleteConfirmPrompt": "Удалить этот аудит из истории?",
     "delete": "Удалить",
     "confirmDelete": "Подтвердить",
     "cancel": "Отмена",
@@ -241,6 +287,9 @@
     "rootAccessTitle": "Расширенный аудит (права root)",
     "rootAccessDescription": "Одноразовая read-only проверка через системный Polkit (pkexec) для полного покрытия: живые правила брандмауэра, root-процессы на портах, правила NOPASSWD в /etc/sudoers и статистика профилей AppArmor.",
     "rootAccessAction": "Настроить и запустить с root",
+    "winRootAccessTitle": "Расширенный аудит (Администратор)",
+    "winRootAccessDescription": "Одноразовая read-only проверка через Windows UAC для полного покрытия: статус шифрования BitLocker, профили Брандмауэра Windows, слушающие сокеты, состав группы Администраторы и конфигурация OpenSSH.",
+    "winRootAccessAction": "Настроить и запустить от админа",
     "rootAccessStatusAvailable": "Polkit (pkexec) доступен",
     "rootAccessStatusUnavailable": "pkexec не найден в системе",
     "appearanceTitle": "Оформление и тема",
@@ -294,6 +343,7 @@
     "cancelledNotice": "Ввод пароля или подтверждение администратора отменено. Привилегированные проверки не запускались.",
     "pkexecMissing": "Утилита pkexec не найдена. Скопируйте команды выше для ручного запуска в терминале.",
     "auditButton": "Глубокий аудит (root)",
+    "winAuditButton": "Глубокий аудит (Админ)",
     "reasons": {
       "firewall": "Проверка живых правил UFW и политики входящих подключений (`ufw status verbose`).",
       "network": "Определение имён root-процессов на всех слушающих TCP/UDP-портах (`ss -tulnp`).",

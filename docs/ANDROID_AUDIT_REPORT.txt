@@ -1,0 +1,363 @@
+================================================================================
+BYAKKO SENTINEL — ANDROID UNIVERSAL (SMARTPHONES + ANDROID TV) HANDOFF REPORT
+================================================================================
+Дата формирования: 2026-12-28
+Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
+GitHub Remote:     https://github.com/byakko-rl/byakko-sentinel (private)
+Текущая версия:    0.5.1 (versionCode 5001)
+Релиз на GitHub:   https://github.com/byakko-rl/byakko-sentinel/releases/tag/v0.5.1
+Артефакт релиза:   Byakko.Sentinel_0.5.1_universal.apk (~53 MiB)
+SHA-256 APK:       dcfa51aad04bd7bb30489177c72295501b0bb3bb02047c21d3732b6f4ec32ef0
+ABI:               arm64-v8a, armeabi-v7a, x86, x86_64
+Тестовое устр-во:  Honor X7c (Android 14)
+
+================================================================================
+1. ОБЩАЯ СВОДКА ПРОЕКТА И ТЕКУЩИЙ СТАТУС
+================================================================================
+Byakko Sentinel — локальное (local-first), строго read-only приложение для
+аудита кибербезопасности системы на базе Tauri 2 + React 19 + TypeScript strict
++ Tailwind CSS v4 + Rust + встроенный SQLite.
+
+Ключевые инварианты (НЕ НАРУШАТЬ):
+- Строго read-only аудит: приложение никогда не меняет системные настройки ОС.
+- Local-first: никакой телеметрии наружу, отчёты HTML работают полностью офлайн
+  (CSP: default-src 'none'; style-src 'unsafe-inline'; + XSS-экранирование).
+- Ручные отметки пользователя (self-check) сохраняются отдельно в
+  findings.params_json["manualSelfCheck"] и НИКОГДА не изменяют technical_evidence.
+- 0 unsafe-блоков в Rust, 0 предупреждений Clippy (-D warnings), 100% паритет
+  ключей локализации EN/RU (268 / 268), ноль регрессий на Linux и Windows.
+
+Статус Git на момент составления отчёта:
+- HEAD находится на коммите 24d9dbd (ветка main, тег v0.5.0).
+- ВСЕ изменения по Android и версии v0.5.1 находятся локально в рабочей
+  директории (30 изменённых файлов + новые директории/файлы), НЕ закоммичены
+  и НЕ запушены в Git! На GitHub Releases загружен только собранный APK v0.5.1.
+
+================================================================================
+2. ЛОКАЛЬНОЕ ОКРУЖЕНИЕ СБОРКИ ANDROID И CI/CD
+================================================================================
+Установлено локально на хосте Linux:
+- Портативный Temurin JDK 17: /home/byakkowf/Android/jdk
+- Android SDK:                 /home/byakkowf/Android/Sdk
+  (platform-tools, platforms;android-34, platforms;android-36,
+   build-tools;34.0.0, build-tools;35.0.0, ndk;27.2.12479018)
+- Rust Android targets:        aarch64-linux-android, armv7-linux-androideabi,
+                               x86_64-linux-android, i686-linux-android
+- Релизный keystore (4096-bit RSA, вне git, права 600):
+  /home/byakkowf/.config/byakko-sentinel/android-release.jks
+  /home/byakkowf/.config/byakko-sentinel/keystore.properties
+  (скопирован в src-tauri/gen/android/keystore.properties, добавлен в .gitignore)
+
+Обязательные переменные окружения перед сборкой / проверкой APK:
+  export JAVA_HOME=~/Android/jdk
+  export ANDROID_HOME=~/Android/Sdk
+  export NDK_HOME=~/Android/Sdk/ndk/27.2.12479018
+  export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+
+Основные команды сборки и проверки:
+  # Сборка универсального release APK (все 4 ABI):
+  npx tauri android build --apk
+  # ВАЖНО: флаг именно `--apk` (boolean), НЕ `--apk true`!
+
+  # Итоговый файл:
+  src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+
+  # Проверка подписи и манифеста:
+  apksigner verify --verbose --print-certs src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+  aapt2 dump badging src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk | head -n 30
+
+CI/CD (.github/workflows/release.yml):
+- Добавлена джоба `publish-android` для сборки универсального APK в GitHub Actions.
+- Для подписанных сборок в CI нужно добавить GitHub Repository Secrets:
+  ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+  ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+  (Сейчас локально секреты НЕ добавлены в GitHub Actions.)
+
+================================================================================
+3. АРХИТЕКТУРА ANDROID-АУДИТА (RUST + KOTLIN BRIDGE)
+================================================================================
+Проблема на Android 14 (Honor X7c):
+Запуск CLI-утилит (/system/bin/settings, /proc/net/dev и др.) из дочернего
+Rust-процесса блокируется SELinux-политикой Android 14, из-за чего покрытие
+падало до ~48% и половина модулей уходила в статус Inconclusive.
+
+Решение — гибридная архитектура (Kotlin Native SDK Telemetry + Rust Fallbacks):
+1. `AndroidAuditBridge.kt` (вызывается из `MainActivity.kt` в `onCreate`,
+   `onResume` и по запросу из JS `window.ByakkoAndroid.refreshTelemetry()`)
+   собирает телеметрию через официальные Android SDK API (без root и без
+   лишних запросов разрешений):
+   - ConnectivityManager / NetworkCapabilities (активный VPN, Private DNS, HTTP Proxy)
+   - Settings.Global / Settings.Secure (ADB USB/Wi-Fi, Developer Options,
+     Play Protect / package_verifier_enable, adb_install_verify, unknown sources)
+   - AccessibilityManager (включённые службы доступности)
+   - Notification listeners
+   - KeyguardManager (защита экрана блокировки)
+   - DevicePolicyManager (шифрование хранилища)
+   - Build / SystemProperties (API level, security patch, build type/tags)
+   Собранный JSON сохраняется атомарно в `filesDir/android_telemetry.json`.
+
+2. Rust-модули в `src-tauri/src/platform/android/` (8 модулей + `mod.rs`):
+   - `firewall.rs`        : VPN, Private DNS, HTTP Proxy
+   - `updates.rs`         : версия Android/API (EOL), свежесть патча безопасности,
+                            build type (user/userdebug/eng), release-keys/test-keys
+   - `ssh.rs`             : Network ADB TCP (5555), USB ADB, Wi-Fi ADB,
+                            Developer Options
+   - `network.rs`         : сокеты `/proc/net` (на Android 10+ ограничение SELinux
+                            трактуется корректно как Pass / изоляция ОС)
+   - `startup.rs`         : Accessibility Services, Notification Listeners
+   - `permissions.rs`     : Screen Lock (Keyguard), индикаторы Root/su/Magisk,
+                            `ro.debuggable`, `ro.secure`
+   - `security_config.rs` : SELinux, Verified Boot, Bootloader lock,
+                            Storage Encryption, ASLR
+   - `applications.rs`    : Play Protect, ADB install verify, legacy Unknown Sources,
+                            видимые пользовательские приложения
+
+   Всего реализовано 43 правила `AND_*`:
+   AND_ACCESSIBILITY_NONE, AND_ACCESSIBILITY_SERVICES_ENABLED, AND_ADB_TCP_ENABLED,
+   AND_ADB_USB_ENABLED, AND_ADB_VERIFY_DISABLED, AND_ADB_WIFI_ENABLED,
+   AND_APPS_INVENTORY, AND_APPS_UNAVAILABLE, AND_BOOTLOADER_LOCKED,
+   AND_BOOTLOADER_UNLOCKED, AND_BUILD_NON_USER, AND_BUILD_TEST_KEYS,
+   AND_DEV_OPTIONS_ENABLED, AND_ENCRYPTION_DISABLED, AND_ENCRYPTION_ENABLED,
+   AND_FIREWALL_UNAVAILABLE, AND_HTTP_PROXY_SET, AND_LOCKSCREEN_NONE,
+   AND_LOCKSCREEN_SECURE, AND_NETWORK_PROC_RESTRICTED, AND_NO_ROOT_DETECTED,
+   AND_NOTIF_LISTENERS_ENABLED, AND_OS_EOL, AND_PATCH_AGING, AND_PATCH_CURRENT,
+   AND_PATCH_STALE, AND_PLAY_PROTECT_DISABLED, AND_PLAY_PROTECT_ENABLED,
+   AND_PRIVATE_DNS_AUTO, AND_PRIVATE_DNS_OFF, AND_PRIVATE_DNS_STRICT,
+   AND_REMOTE_DEBUG_DISABLED, AND_REMOTE_DEBUG_UNAVAILABLE,
+   AND_RO_DEBUGGABLE_ENABLED, AND_ROOT_DETECTED, AND_RO_SECURE_DISABLED,
+   AND_SELINUX_ENFORCING, AND_SELINUX_PERMISSIVE, AND_STARTUP_UNAVAILABLE,
+   AND_UNKNOWN_SOURCES_LEGACY, AND_VERIFIED_BOOT_COMPROMISED,
+   AND_VERIFIED_BOOT_GREEN, AND_VPN_ACTIVE, AND_VPN_NONE.
+
+   Для всех `AND_*` правил добавлены полные русские переводы в
+   `src/shared/i18n/findingLocalizer.ts`.
+
+3. Allowlist CLI-команд в `src-tauri/src/engine/command_runner.rs`:
+   Разрешены 8 read-only Android-бинарников (`/system/bin/getprop`, `settings`,
+   `getenforce`, `pm`, `ip`, `ss`, `netstat`, `id`), санитизированный Android PATH.
+   В `privileged.rs` для Android возвращается `elevation_method: "none"`, `probes: []`.
+
+4. JS-мост `window.ByakkoAndroid` (регистрируется в `MainActivity.kt`):
+   - `refreshTelemetry()` — обновляет `android_telemetry.json` перед сканом
+   - `saveReportToDownloads(fileName, content, mimeType)` — сохранение отчёта
+     через `MediaStore.Downloads` в `Downloads/Byakko Sentinel/` (Android 10+,
+     без запроса storage permissions)
+   - `shareReport(fileName, content, mimeType)` — экспорт через `FileProvider`
+     (`res/xml/file_paths.xml`) + `Intent.ACTION_SEND`
+   - `openSystemSettings(section)` — открытие нужного раздела настроек Android
+     для ручной самопроверки
+
+5. Gating десктопных возможностей:
+   - `tauri-plugin-updater` подключён только на `#[cfg(desktop)]`.
+   - Права Tauri разделены на `capabilities/default.json` и `capabilities/desktop.json`.
+
+================================================================================
+4. UX/UI-АДАПТАЦИЯ ПОД СМАРТФОНЫ И ANDROID TV
+================================================================================
+- Каркас (`src/app/Layout.tsx`, `src/styles/globals.css`, `index.html`):
+  * `viewport-fit=cover`, безопасные отступы (`env(safe-area-inset-*)`).
+  * Нижняя навигационная панель на экранах `< md`, боковая панель на планшетах,
+    Android TV и десктопе.
+  * TV overscan padding, видимые `:focus-visible` кольца фокуса.
+  * `src/shared/ui/useSpatialNavigation.ts` — пространственная навигация с пульта
+    Android TV (стрелки D-pad).
+- Android TV Manifest & Banner:
+  * `AndroidManifest.xml`: `ACCESS_NETWORK_STATE`, `LAUNCHER` + `LEANBACK_LAUNCHER`,
+    `touchscreen required="false"`, `leanback required="false"`,
+    `android:banner="@drawable/tv_banner"`, `android:allowBackup="false"`.
+  * `res/drawable/tv_banner.xml` — векторный баннер 320x180dp.
+- Системная кнопка / жест «Назад» (Android Back):
+  * `MainActivity.kt`: `OnBackPressedCallback` вызывает `window.__byakkoHandleBack()`.
+  * `src/shared/ui/backNavigation.ts`: LIFO-стек `useBackHandler`.
+  * Подключено в `App.tsx`, `DashboardPage.tsx`, `ReportsPage.tsx`:
+    закрывает открытые подпанели (экспорт/удаление) -> закрывает полноэкранный
+    инспектор находки или просмотр отчёта -> возвращает на вкладку «Обзор» ->
+    и только на корневом «Обзоре» сворачивает приложение.
+- Исправленные визуальные проблемы с Honor X7c (портретный экран):
+  * `DashboardPage.tsx`: одноколоночные карточки телеметрии на узком экране,
+    устранено наложение бейджа «Неопределённо» на заголовки, полноэкранная
+    шторка инспектора находок на `< lg` (с кнопкой закрытия, свайпом вправо
+    и поддержкой Back), исправлен сырой ключ `dashboard.moduleHealth`.
+  * `AuditPage.tsx` и `FindingCard.tsx`: убрано сжатие текста в узкие колонки
+    и наложение бейджей на мобильном экране.
+  * `SettingsPage.tsx`: исправлена обрезанная кнопка «Светлая», выровнена
+    типографика, скрыты десктопные секции (`Browse`, Tauri Updater,
+    Polkit/AppArmor root) на Android.
+
+================================================================================
+5. ИНТЕРАКТИВНАЯ САМОПРОВЕРКА НЕОПРЕДЕЛЁННЫХ МОДУЛЕЙ (INCONCLUSIVE)
+================================================================================
+Файлы: `src/shared/ui/androidSelfCheck.ts`, `src/shared/ui/AndroidSelfCheckPanel.tsx`,
+       `src-tauri/src/storage/repository.rs`, `src-tauri/src/commands/mod.rs`.
+
+Как работает:
+1. Для любой находки со статусом `inconclusive` на Android отображается панель
+   самопроверки (и в `DashboardPage.tsx`, и в `FindingCard.tsx`).
+2. Пользователь нажимает кнопку перехода в нужный раздел настроек Android
+   (`openSystemSettings`), смотрит параметр вручную и выбирает соответствующий
+   вариант ответа в приложении.
+3. Приложение мгновенно показывает цветной вердикт со стандартными заголовками,
+   как на остальных проверках:
+   - «Потенциальное влияние» (Potential Impact)
+   - «Рекомендуемое действие» (Recommended Action)
+   (Формулировка «Чем это чревато» была заменена по фидбеку пользователя.)
+4. Выбор автоматически сохраняется в SQLite через Tauri-команду
+   `save_finding_self_check` в `findings.params_json["manualSelfCheck"]`
+   (в UI отображается статус `✓ Сохранено в отчёт`).
+5. Поле `technical_evidence` при этом остаётся строго неизменным.
+6. При экспорте HTML и JSON отчётов сохранённые ручные вердикты попадают в отчёт.
+
+================================================================================
+6. ОТЧЁТЫ, ЭКСПОРТ И ЛОКАЛИЗАЦИЯ (ПЛАН A)
+================================================================================
+Файлы: `src/features/reports/ReportsPage.tsx`,
+       `src/shared/reporting/localizedReportRenderer.ts`,
+       `src-tauri/src/commands/mod.rs` (`write_rendered_report_file`,
+       `render_audit_report`, `record_external_report_export`).
+
+- Компактный интерфейс `ReportsPage.tsx`:
+  * В строке каждого аудита только 3 кнопки: `Просмотр`, `Выгрузить ▾`, `Удалить`.
+  * `Выгрузить ▾` раскрывает панель под строкой: переключатель языка отчёта
+    `RU | EN` (по умолчанию совпадает с текущим языком UI), кнопки
+    `Сохранить HTML` / `Сохранить JSON`, а на Android также `Поделиться HTML` /
+    `Поделиться JSON`.
+  * `Удалить` раскрывает компактную полосу подтверждения (`Удалить` / `Отмена`)
+    под строкой, без горизонтального переполнения экрана.
+- Рендеринг отчётов (`localizedReportRenderer.ts`):
+  * Генерирует локализованные HTML и JSON на RU или EN, переиспользуя единый
+    словарь `en.json` / `ru.json` и `localizeFinding()`.
+  * Включает сохранённые `manualSelfCheck` (ручные проверки пользователя).
+  * Сохраняет строгий офлайн-CSP и XSS-экранирование.
+- Сохранение файлов:
+  * На Android: через `MediaStore.Downloads` (`Downloads/Byakko Sentinel/`) и
+    `FileProvider` Share sheet (устранена ошибка `content://` URI и 0-байтных
+    файлов, возникавшая при использовании `tauri-plugin-dialog` + `std::fs::write`).
+  * На десктопе (Linux/Windows): через Rust-команду `write_rendered_report_file`
+    с правами `0600`.
+
+================================================================================
+7. ХРОНОЛОГИЯ КРИТИЧЕСКИХ ПРОБЛЕМ И ИХ РЕШЕНИЙ (LESSONS LEARNED)
+================================================================================
+1. Тихий вылет на старте на Honor X7c:
+   - Причина: R8 (`isMinifyEnabled = true` в `build.gradle.kts`) переименовывал
+     JNI-методы `WryActivity` / `TauriActivity` / `RustWebChromeClient` ->
+     `NoSuchMethodError` при запуске.
+   - Фикс: `isMinifyEnabled = false` в `src-tauri/gen/android/app/build.gradle.kts`
+     + защитные `-keep` правила для `com.byakko.sentinel.**` и `app.tauri.**`
+     в `proguard-rules.pro`.
+
+2. Низкое покрытие аудита (48%) на Android 14:
+   - Причина: SELinux блокирует вызовы `/system/bin/settings` и чтение `/proc/net`
+     из дочерних процессов Rust.
+   - Фикс: нативный Kotlin-мост `AndroidAuditBridge.kt` с официальными SDK API.
+
+3. 0-байтные файлы при экспорте отчётов на Android:
+   - Причина: Android SAF возвращает `content://` URI, с которым не работает
+     Rust `std::fs::write`.
+   - Фикс: `MediaStore.Downloads` + `FileProvider` Share в `AndroidAuditBridge.kt`.
+
+4. Системная кнопка Back сворачивала приложение вместо возврата назад:
+   - Фикс: `OnBackPressedCallback` в `MainActivity.kt` + `useBackHandler` LIFO.
+
+5. Ручная самопроверка не сохранялась в отчёт + неединообразная подпись:
+   - Фикс: `save_finding_self_check` в SQLite (`params_json["manualSelfCheck"]`),
+     вывод в `localizedReportRenderer.ts`, единые подписи «Потенциальное влияние»
+     и «Рекомендуемое действие».
+
+6. Предупреждения Rust Clippy на Android-таргете:
+   - Фикс: `#[cfg(not(target_os = "android"))]`, удаление лишнего `mut`,
+     использование полей нативной телеметрии в `updates.rs` и `security_config.rs`.
+
+================================================================================
+8. ПОЛНЫЙ СПИСОК ИЗМЕНЁННЫХ И НОВЫХ ФАЙЛОВ (ОТНОСИТЕЛЬНО HEAD 24d9dbd)
+================================================================================
+Изменённые файлы (30):
+  .github/workflows/release.yml
+  .gitignore
+  index.html
+  package.json
+  src-tauri/Cargo.lock
+  src-tauri/Cargo.toml
+  src-tauri/capabilities/default.json
+  src-tauri/gen/schemas/acl-manifests.json
+  src-tauri/gen/schemas/capabilities.json
+  src-tauri/src/commands/mod.rs
+  src-tauri/src/engine/command_runner.rs
+  src-tauri/src/engine/privileged.rs
+  src-tauri/src/lib.rs
+  src-tauri/src/platform/mod.rs
+  src-tauri/src/reporting/mod.rs
+  src-tauri/src/storage/repository.rs
+  src-tauri/tauri.conf.json
+  src/App.tsx
+  src/app/Layout.tsx
+  src/features/audit/AuditPage.tsx
+  src/features/dashboard/DashboardPage.tsx
+  src/features/reports/ReportsPage.tsx
+  src/features/settings/SettingsPage.tsx
+  src/shared/api/sentinelApi.ts
+  src/shared/i18n/findingLocalizer.ts
+  src/shared/i18n/index.tsx
+  src/shared/i18n/locales/en.json
+  src/shared/i18n/locales/ru.json
+  src/shared/ui/FindingCard.tsx
+  src/styles/globals.css
+
+Новые файлы и директории (untracked):
+  docs/ANDROID_AUDIT_REPORT.txt        (этот документ)
+  docs/LINUX_AUDIT_REPORT.txt
+  docs/WINDOWS_AUDIT.md
+  src-tauri/capabilities/desktop.json
+  src-tauri/gen/android/               (Gradle-проект, MainActivity.kt,
+                                        AndroidAuditBridge.kt, AndroidManifest.xml,
+                                        tv_banner.xml, file_paths.xml,
+                                        proguard-rules.pro; keystore.properties
+                                        исключён через .gitignore)
+  src-tauri/gen/schemas/android-schema.json
+  src-tauri/gen/schemas/mobile-schema.json
+  src-tauri/src/platform/android/      (mod.rs + 8 модулей аудита)
+  src/shared/reporting/localizedReportRenderer.ts
+  src/shared/ui/AndroidSelfCheckPanel.tsx
+  src/shared/ui/androidSelfCheck.ts
+  src/shared/ui/backNavigation.ts
+  src/shared/ui/useSpatialNavigation.ts
+
+================================================================================
+9. РЕЗУЛЬТАТЫ ПРОВЕРОК (VERIFICATION — v0.5.1)
+================================================================================
+- i18n parity (en.json vs ru.json):          PASS (268 / 268 ключей, 0 расхождений)
+- TypeScript (npx tsc --noEmit):             PASS (0 ошибок)
+- Vite production build:                     PASS (1615 модулей)
+- Rust unit-тесты (cargo test --lib):        PASS (65 / 65)
+- Rust Clippy (--all-targets -- -D warnings):PASS (0 предупреждений)
+- APK signature (apksigner verify):          PASS (v2 signature valid)
+- APK manifest (aapt2 dump badging):         PASS (versionName='0.5.1',
+                                                   versionCode='5001', 4 ABI)
+
+================================================================================
+10. НЕЗАВЕРШЁННЫЕ ЗАДАЧИ И СЛЕДУЮЩИЕ ШАГИ (NEXT STEPS)
+================================================================================
+1. Пользовательское тестирование последнего APK v0.5.1 (SHA-256: dcfa51aa...)
+   на Honor X7c:
+   - Проверить сохранение ручной самопроверки (`✓ Сохранено в отчёт`) и её
+     корректное отображение в выгруженных HTML и JSON отчётах (RU и EN).
+   - Проверить единые подписи «Потенциальное влияние» / «Рекомендуемое действие».
+   - При возможности проверить работу и D-pad навигацию на Android TV.
+
+2. Git commit & push:
+   - Проверить `git status` (убедиться, что `keystore.properties`, `*.jks` и
+     временные файлы НЕ индексируются).
+   - Закоммитить и запушить изменения v0.5.1 в `origin/main` (и при желании
+     переместить/создать git-тег `v0.5.1` на новом коммите).
+
+3. Настройка GitHub Actions Secrets для Android:
+   - Добавить `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+     `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` в настройки репозитория, чтобы
+     джоба `publish-android` автоматически собирала подписанный APK при релизах.
+
+4. Десктопные задачи (по желанию после Android):
+   - Закрыть оставшиеся P1-пункты из `docs/WINDOWS_AUDIT.md` (проверка сторонних
+     антивирусов для Windows Defender, локаль-независимый `Get-BitLockerVolume`,
+     Windows-специфичные строки UI).
+   - Пересобрать и прикрепить Linux (.deb) и Windows (.exe) артефакты к v0.5.1.
+================================================================================

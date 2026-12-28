@@ -491,6 +491,57 @@ impl Database {
         })
     }
 
+    /// Persists a user's manual self-check selection into `findings.params_json`
+    /// without altering `technical_evidence` (preserves strict read-only evidence invariant).
+    pub fn save_finding_self_check(
+        &self,
+        audit_id: &str,
+        finding_id: &str,
+        option_id: &str,
+    ) -> AppResult<AuditRun> {
+        let now = chrono::Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            let raw_params: Option<String> = conn
+                .query_row(
+                    "SELECT params_json FROM findings WHERE id = ?1 AND audit_id = ?2",
+                    params![finding_id, audit_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+
+            let raw_params = raw_params.ok_or_else(|| {
+                AppError::NotFound(format!(
+                    "Finding {finding_id} not found in audit {audit_id}"
+                ))
+            })?;
+
+            let mut params_val: serde_json::Value =
+                serde_json::from_str(&raw_params).unwrap_or_else(|_| serde_json::json!({}));
+            if !params_val.is_object() {
+                params_val = serde_json::json!({});
+            }
+            if let Some(obj) = params_val.as_object_mut() {
+                obj.insert(
+                    "manualSelfCheck".to_string(),
+                    serde_json::json!({
+                        "optionId": option_id,
+                        "checkedAt": now,
+                    }),
+                );
+            }
+
+            let updated_json = serde_json::to_string(&params_val)?;
+            conn.execute(
+                "UPDATE findings SET params_json = ?1 WHERE id = ?2 AND audit_id = ?3",
+                params![updated_json, finding_id, audit_id],
+            )?;
+            Ok(())
+        })?;
+
+        self.get_audit_run(audit_id)?
+            .ok_or_else(|| AppError::NotFound(format!("Audit not found: {audit_id}")))
+    }
+
     pub fn record_report_export(&self, record: &ReportExportRecord) -> AppResult<()> {
         self.with_conn(|conn| {
             conn.execute(

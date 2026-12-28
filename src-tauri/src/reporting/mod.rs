@@ -8,12 +8,21 @@ use std::fs;
 use std::path::Path;
 use uuid::Uuid;
 
-/// Writes a formatted JSON or standalone HTML report to a user-selected path
+/// Renders a formatted JSON or standalone HTML report string in memory.
+pub fn render_report_content(audit: &AuditRun, format: ReportFormat) -> AppResult<String> {
+    match format {
+        ReportFormat::Json => json_exporter::render_json_report(audit),
+        ReportFormat::Html => Ok(html_exporter::render_html_report(audit)),
+    }
+}
+
+/// Writes pre-rendered JSON or standalone HTML report content to a destination path
 /// with restrictive permissions (0600 on Unix) and returns export metadata.
-pub fn write_report_to_file(
-    audit: &AuditRun,
+pub fn write_rendered_content_to_file(
+    audit_id: &str,
     format: ReportFormat,
     destination: &Path,
+    content: &str,
 ) -> AppResult<ReportExportRecord> {
     if destination.as_os_str().is_empty() {
         return Err(AppError::Validation(
@@ -35,23 +44,29 @@ pub fn write_report_to_file(
         }
     }
 
-    let content = match format {
-        ReportFormat::Json => json_exporter::render_json_report(audit)?,
-        ReportFormat::Html => html_exporter::render_html_report(audit),
-    };
-
     fs::write(destination, content.as_bytes())?;
     set_report_permissions(destination);
 
     let size_bytes = content.len() as u64;
     Ok(ReportExportRecord {
         id: Uuid::new_v4().to_string(),
-        audit_id: audit.id.clone(),
+        audit_id: audit_id.to_string(),
         format,
         file_path: destination.display().to_string(),
         exported_at: chrono::Utc::now().to_rfc3339(),
         size_bytes,
     })
+}
+
+/// Writes a formatted JSON or standalone HTML report to a user-selected path
+/// with restrictive permissions (0600 on Unix) and returns export metadata.
+pub fn write_report_to_file(
+    audit: &AuditRun,
+    format: ReportFormat,
+    destination: &Path,
+) -> AppResult<ReportExportRecord> {
+    let content = render_report_content(audit, format)?;
+    write_rendered_content_to_file(&audit.id, format, destination, &content)
 }
 
 #[cfg(unix)]
@@ -119,6 +134,36 @@ mod tests {
             write_report_to_file(&audit, ReportFormat::Html, &html_path).expect("write html");
         assert!(html_rec.size_bytes > 500);
         assert!(html_path.is_file());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&html_path)
+                .expect("meta")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn writes_rendered_localized_report_with_restrictive_permissions() {
+        let dir = TempDir::new().expect("temp dir");
+        let html_ru = "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"UTF-8\"></head><body>Отчёт аудита</body></html>";
+        let html_path = dir.path().join("localized-ru.html");
+
+        let rec = write_rendered_content_to_file(
+            "audit-localized-1",
+            ReportFormat::Html,
+            &html_path,
+            html_ru,
+        )
+        .expect("write rendered html");
+
+        assert_eq!(rec.audit_id, "audit-localized-1");
+        assert_eq!(rec.size_bytes, html_ru.len() as u64);
+        assert_eq!(fs::read_to_string(&html_path).expect("read"), html_ru);
 
         #[cfg(unix)]
         {

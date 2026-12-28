@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Quiet Graphite background -->
+    <path
+        android:fillColor="#13161C"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle inner border frame -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2A313D"
+        android:strokeWidth="2"
+        android:pathData="M10,10h300v160h-300z" />
+    <!-- Accent top hairline -->
+    <path
+        android:fillColor="#4F8FF7"
+        android:pathData="M10,10h300v4h-300z" />
+    <!-- Geometric shield emblem (left-center) -->
+    <path
+        android:fillColor="#1B212C"
+        android:strokeColor="#4F8FF7"
+        android:strokeWidth="3"
+        android:pathData="M96,46 L132,58 L132,96 C132,118 114,132 96,138 C78,132 60,118 60,96 L60,58 Z" />
+    <!-- Inner "B" / Sentinel core glyph -->
+    <path
+        android:fillColor="#E6EDF3"
+        android:pathData="M85,72 L100,72 C106,72 110,75 110,80 C110,83.5 108,86 105,87.5 C109,89 111.5,92 111.5,96.5 C111.5,102.5 107,106 100,106 L85,106 Z M92,78 L92,85 L99,85 C102,85 103.5,83.5 103.5,81.5 C103.5,79.5 102,78 99,78 Z M92,91 L92,100 L100,100 C103,100 105,98.5 105,95.5 C105,92.5 103,91 100,91 Z" />
+    <!-- Minimalist wordmark bars (right side) -->
+    <path
+        android:fillColor="#E6EDF3"
+        android:pathData="M156,74h104v8h-104z" />
+    <path
+        android:fillColor="#4F8FF7"
+        android:pathData="M156,92h72v6h-72z" />
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M156,108h88v4h-88z" />
+</vector>

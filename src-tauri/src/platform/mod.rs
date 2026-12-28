@@ -4,17 +4,20 @@ pub mod linux;
 #[cfg(any(target_os = "windows", test))]
 pub mod windows;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(any(target_os = "android", test))]
+pub mod android;
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 use crate::engine::traits::AuditCheck;
 use crate::engine::traits::PlatformProvider;
 use crate::models::SystemInfo;
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android")))]
 use std::env;
 #[cfg(target_os = "linux")]
 use std::fs;
 
 /// Returns the active platform provider for the current operating system.
-/// Supports Ubuntu/Debian Linux and Windows 10/11; future platforms plug in here sequentially.
+/// Supports Ubuntu/Debian Linux, Windows 10/11, and Android (Phones & Android TV).
 pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
     #[cfg(target_os = "linux")]
     {
@@ -26,16 +29,21 @@ pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
         Box::new(windows::WindowsPlatformProvider)
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        Box::new(android::AndroidPlatformProvider)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         Box::new(UnsupportedPlatformProvider)
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 struct UnsupportedPlatformProvider;
 
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
 impl PlatformProvider for UnsupportedPlatformProvider {
     fn detect_system_info(&self) -> SystemInfo {
         detect_basic_system_info()
@@ -85,7 +93,12 @@ pub fn detect_basic_system_info() -> SystemInfo {
         windows::detect_windows_system_info()
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        android::detect_android_system_info()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     {
         let os_family = env::consts::OS.to_string();
         let architecture = env::consts::ARCH.to_string();

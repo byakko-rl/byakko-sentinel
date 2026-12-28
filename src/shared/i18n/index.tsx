@@ -65,6 +65,14 @@ export function I18nProvider({
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
+export function translateForLocale(
+  locale: SupportedLocale,
+  key: string,
+): string {
+  const dict = DICTIONARIES[locale] ?? DICTIONARIES[DEFAULT_LOCALE];
+  return resolveKey(dict, key);
+}
+
 export function useI18n(): I18nContextValue {
   return useContext(I18nContext);
 }

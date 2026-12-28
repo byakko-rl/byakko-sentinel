@@ -43,18 +43,23 @@ interface AuditPageProps {
   latestAudit: AuditRun | null;
   runningAudit: boolean;
   canRunAudit: boolean;
+  osFamily?: string;
   autoExpandEvidence: boolean;
   onRunAudit: (modules?: ModuleId[]) => void;
+  onAuditUpdated?: (audit: AuditRun) => void;
 }
 
 export function AuditPage({
   latestAudit,
   runningAudit,
   canRunAudit,
+  osFamily,
   autoExpandEvidence,
   onRunAudit,
+  onAuditUpdated,
 }: AuditPageProps) {
   const { t } = useI18n();
+  const isWindows = osFamily === "windows";
   const [selectedModules, setSelectedModules] = useState<ModuleId[]>(
     AUDIT_MODULES.map((m) => m.id),
   );
@@ -131,7 +136,7 @@ export function AuditPage({
             {t("audit.safetyBannerTitle")}:
           </span>{" "}
           <span className="text-[var(--byakko-text-secondary)]">
-            {t("audit.safetyBannerText")}
+            {t(isWindows ? "audit.winSafetyBannerText" : "audit.safetyBannerText")}
           </span>
         </div>
       </div>
@@ -147,8 +152,8 @@ export function AuditPage({
             : [];
 
           return (
-            <div key={id} className="bg-[var(--byakko-surface)] px-5 py-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+            <div key={id} className="bg-[var(--byakko-surface)] px-4 sm:px-5 py-3.5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <button
                     type="button"
@@ -192,12 +197,16 @@ export function AuditPage({
                     <p className="mt-0.5 text-xs text-[var(--byakko-text-secondary)]">
                       {result
                         ? result.summary
-                        : t(`audit.modules.${id}.description`)}
+                        : t(
+                            isWindows
+                              ? `audit.winModules.${id}.description`
+                              : `audit.modules.${id}.description`,
+                          )}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 sm:shrink-0 pl-7 sm:pl-0">
                   {result && sortedFindings.length > 0 && (
                     <button
                       type="button"
@@ -248,6 +257,9 @@ export function AuditPage({
                       key={finding.id}
                       finding={finding}
                       defaultExpanded={autoExpandEvidence}
+                      isAndroid={osFamily === "android"}
+                      auditId={latestAudit?.id}
+                      onAuditUpdated={onAuditUpdated}
                     />
                   ))}
                 </div>

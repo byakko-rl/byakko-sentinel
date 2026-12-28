@@ -10,6 +10,7 @@ import {
   FileText,
   GitCompare,
   History,
+  Share2,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,11 +18,16 @@ import {
   compareAudits,
   deleteAudit,
   exportAuditReport,
+  getAndroidBridge,
   getAuditById,
   listAuditHistory,
   listReportExports,
   pickReportSavePath,
+  recordExternalReportExport,
+  writeRenderedReportFile,
 } from "@/shared/api/sentinelApi";
+import { renderLocalizedReport } from "@/shared/reporting/localizedReportRenderer";
+import { useBackHandler } from "@/shared/ui/backNavigation";
 import { useI18n } from "@/shared/i18n";
 import type {
   AuditComparison,
@@ -30,6 +36,7 @@ import type {
   ReportExportRecord,
   ReportFormat,
   StorageStats,
+  SupportedLocale,
 } from "@/shared/types";
 import {
   Badge,
@@ -52,6 +59,7 @@ interface ReportsPageProps {
   storageStats: StorageStats | null;
   canUseDesktopRuntime: boolean;
   autoExpandEvidence: boolean;
+  osFamily?: string;
   onDataMutated: () => Promise<void>;
 }
 
@@ -66,9 +74,11 @@ export function ReportsPage({
   storageStats,
   canUseDesktopRuntime,
   autoExpandEvidence,
+  osFamily,
   onDataMutated,
 }: ReportsPageProps) {
   const { t, locale } = useI18n();
+  const isAndroid = osFamily === "android";
   const [tab, setTab] = useState<ReportsTab>("history");
   const [history, setHistory] = useState<AuditSummary[]>([]);
   const [exportsLog, setExportsLog] = useState<ReportExportRecord[]>([]);
@@ -78,7 +88,19 @@ export function ReportsPage({
 
   const [inspectedAudit, setInspectedAudit] = useState<AuditRun | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportMenuId, setExportMenuId] = useState<string | null>(null);
+  const [exportLocale, setExportLocale] = useState<SupportedLocale>(locale);
   const [busyAuditId, setBusyAuditId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExportLocale(locale);
+  }, [locale]);
+
+  useBackHandler(Boolean(inspectedAudit), () => setInspectedAudit(null));
+  useBackHandler(Boolean(exportMenuId || confirmDeleteId), () => {
+    setExportMenuId(null);
+    setConfirmDeleteId(null);
+  });
 
   const [baseId, setBaseId] = useState<string>("");
   const [targetId, setTargetId] = useState<string>("");
@@ -143,18 +165,91 @@ export function ReportsPage({
     setExportNotice(null);
     setBusyAuditId(audit.id);
     try {
+      const fullAudit = await getAuditById(audit.id);
+      if (!fullAudit) {
+        throw new Error(`Audit not found: ${audit.id}`);
+      }
+      const content = renderLocalizedReport(fullAudit, format, exportLocale);
       const safeStamp = audit.completedAt
         .replace(/[:.]/g, "-")
         .slice(0, 19);
-      const defaultName = `byakko-sentinel-${audit.hostname}-${safeStamp}.${format}`;
+      const safeHost = audit.hostname.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const defaultName = `byakko-sentinel-${safeHost}-${safeStamp}-${exportLocale}.${format}`;
+
+      if (isAndroid) {
+        const bridge = getAndroidBridge();
+        const mimeType = format === "json" ? "application/json" : "text/html";
+        if (bridge?.saveReportToDownloads) {
+          const raw = bridge.saveReportToDownloads(defaultName, mimeType, content);
+          const parsed = JSON.parse(raw) as { ok: boolean; path?: string; error?: string };
+          if (!parsed.ok || !parsed.path) {
+            throw new Error(parsed.error ?? "Failed to save report to Downloads");
+          }
+          const bytes = new TextEncoder().encode(content).length;
+          await recordExternalReportExport(audit.id, format, parsed.path, bytes);
+          setExportNotice(
+            `${t("reports.exportSuccess")} ${parsed.path} (${formatBytes(bytes)})`,
+          );
+          setExportMenuId(null);
+          await loadReportsData();
+          await onDataMutated();
+          return;
+        }
+        const record = await exportAuditReport(audit.id, format, "auto");
+        setExportNotice(
+          `${t("reports.exportSuccess")} ${record.filePath} (${formatBytes(record.sizeBytes)})`,
+        );
+        setExportMenuId(null);
+        await loadReportsData();
+        await onDataMutated();
+        return;
+      }
+
       const destination = await pickReportSavePath(defaultName, format);
       if (!destination) return;
-      const record = await exportAuditReport(audit.id, format, destination);
+      const record = await writeRenderedReportFile(
+        audit.id,
+        format,
+        destination,
+        content,
+      );
       setExportNotice(
         `${t("reports.exportSuccess")} ${record.filePath} (${formatBytes(record.sizeBytes)})`,
       );
+      setExportMenuId(null);
       await loadReportsData();
       await onDataMutated();
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    } finally {
+      setBusyAuditId(null);
+    }
+  }
+
+  async function handleAndroidShare(audit: AuditSummary, format: ReportFormat) {
+    setErrorMsg(null);
+    setExportNotice(null);
+    setBusyAuditId(audit.id);
+    try {
+      const bridge = getAndroidBridge();
+      if (!bridge?.shareReport) {
+        throw new Error("Android Share bridge is not available");
+      }
+      const fullAudit = await getAuditById(audit.id);
+      if (!fullAudit) {
+        throw new Error(`Audit not found: ${audit.id}`);
+      }
+      const content = renderLocalizedReport(fullAudit, format, exportLocale);
+      const safeStamp = audit.completedAt.replace(/[:.]/g, "-").slice(0, 19);
+      const safeHost = audit.hostname.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const fileName = `byakko-sentinel-${safeHost}-${safeStamp}-${exportLocale}.${format}`;
+      const mimeType = format === "json" ? "application/json" : "text/html";
+      const raw = bridge.shareReport(fileName, mimeType, content);
+      const parsed = JSON.parse(raw) as { ok: boolean; error?: string };
+      if (!parsed.ok) {
+        throw new Error(parsed.error ?? "Failed to share report");
+      }
+      setExportMenuId(null);
     } catch (err) {
       setErrorMsg(formatErr(err));
     } finally {
@@ -292,115 +387,227 @@ export function ReportsPage({
                     {history.map((item) => {
                       const isBusy = busyAuditId === item.id;
                       const isConfirming = confirmDeleteId === item.id;
+                      const isExportOpen = exportMenuId === item.id;
                       return (
                         <div
                           key={item.id}
-                          className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors ${
+                          className={`flex flex-col gap-2.5 px-4 sm:px-5 py-3 transition-colors ${
                             inspectedAudit?.id === item.id
                               ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
                               : "hover:bg-[var(--byakko-surface-hover)]"
                           }`}
                         >
-                          <div className="flex flex-wrap items-center gap-4 min-w-0">
-                            <span
-                              className={`w-12 font-mono text-base font-semibold tabular-nums ${scoreColorClass(
-                                item.score,
-                              )}`}
-                            >
-                              {item.score ?? "—"}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="font-mono text-xs font-medium text-[var(--byakko-text-primary)]">
-                                {formatTimestamp(item.completedAt, locale)}
+                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+                              <span
+                                className={`w-10 sm:w-12 font-mono text-base font-semibold tabular-nums ${scoreColorClass(
+                                  item.score,
+                                )}`}
+                              >
+                                {item.score ?? "—"}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="font-mono text-xs font-medium text-[var(--byakko-text-primary)]">
+                                  {formatTimestamp(item.completedAt, locale)}
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                                  <span>{item.hostname}</span>
+                                  <span>·</span>
+                                  <span>
+                                    {t("dashboard.coverage")}:{" "}
+                                    {item.coveragePercent}%
+                                  </span>
+                                  <span>·</span>
+                                  <span>{formatDuration(item.durationMs)}</span>
+                                </div>
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--byakko-text-muted)]">
-                                <span>{item.hostname}</span>
-                                <span>·</span>
-                                <span>
-                                  {t("dashboard.coverage")}:{" "}
-                                  {item.coveragePercent}%
-                                </span>
-                                <span>·</span>
-                                <span>{formatDuration(item.durationMs)}</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {item.criticalCount + item.highCount > 0 && (
+                                  <Badge tone="danger">
+                                    {item.criticalCount + item.highCount}{" "}
+                                    {t("severity.critical")}
+                                  </Badge>
+                                )}
+                                {item.mediumCount + item.lowCount > 0 && (
+                                  <Badge tone="warning">
+                                    {item.mediumCount + item.lowCount}{" "}
+                                    {t("dashboard.warnings")}
+                                  </Badge>
+                                )}
+                                <Badge tone="success">
+                                  {item.passedCount} {t("findings.goodLabel")}
+                                </Badge>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5">
-                              {item.criticalCount + item.highCount > 0 && (
-                                <Badge tone="danger">
-                                  {item.criticalCount + item.highCount}{" "}
-                                  {t("severity.critical")}
-                                </Badge>
-                              )}
-                              {item.mediumCount + item.lowCount > 0 && (
-                                <Badge tone="warning">
-                                  {item.mediumCount + item.lowCount}{" "}
-                                  {t("dashboard.warnings")}
-                                </Badge>
-                              )}
-                              <Badge tone="success">
-                                {item.passedCount} {t("findings.goodLabel")}
-                              </Badge>
+
+                            {/* Compact 3-button row that always fits cleanly on narrow mobile screens */}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleInspect(item.id)}
+                                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>{t("reports.inspect")}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-expanded={isExportOpen}
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  setExportMenuId((prev) =>
+                                    prev === item.id ? null : item.id,
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-[4px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors disabled:opacity-45 cursor-pointer ${
+                                  isExportOpen
+                                    ? "border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)]"
+                                    : "border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)]"
+                                }`}
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>{t("reports.exportMenu")}</span>
+                                <ChevronDown
+                                  className={`h-3 w-3 transition-transform ${
+                                    isExportOpen ? "rotate-180" : ""
+                                  }`}
+                                />
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-expanded={isConfirming}
+                                aria-label={t("reports.delete")}
+                                onClick={() => {
+                                  setExportMenuId(null);
+                                  setConfirmDeleteId((prev) =>
+                                    prev === item.id ? null : item.id,
+                                  );
+                                }}
+                                className={`rounded-[4px] border p-1.5 transition-colors cursor-pointer ${
+                                  isConfirming
+                                    ? "border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] text-[var(--byakko-error)]"
+                                    : "border-transparent text-[var(--byakko-text-muted)] hover:border-[var(--byakko-error-border)] hover:bg-[var(--byakko-error-soft)] hover:text-[var(--byakko-error)]"
+                                }`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleInspect(item.id)}
-                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              <span>{t("reports.inspect")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleExport(item, "json")}
-                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11.5px] font-medium text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-45 cursor-pointer"
-                            >
-                              <FileJson className="h-3.5 w-3.5" />
-                              <span>{t("reports.exportJson")}</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleExport(item, "html")}
-                              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11.5px] font-medium text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] disabled:opacity-45 cursor-pointer"
-                            >
-                              <FileCode2 className="h-3.5 w-3.5" />
-                              <span>{t("reports.exportHtml")}</span>
-                            </button>
-                            {isConfirming ? (
-                              <>
+                          {/* Nested Export Panel (Language selector + JSON / HTML + Android Share) */}
+                          {isExportOpen && (
+                            <div className="flex flex-col gap-2.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11.5px] font-medium text-[var(--byakko-text-secondary)]">
+                                  {t("reports.exportLanguageLabel")}
+                                </span>
+                                <div
+                                  role="group"
+                                  aria-label={t("reports.exportLanguageLabel")}
+                                  className="inline-flex overflow-hidden rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)]"
+                                >
+                                  {(["ru", "en"] as SupportedLocale[]).map(
+                                    (lang, i) => (
+                                      <button
+                                        key={lang}
+                                        type="button"
+                                        onClick={() => setExportLocale(lang)}
+                                        className={`px-2.5 py-1 text-[11px] font-semibold uppercase cursor-pointer transition-colors ${
+                                          i > 0
+                                            ? "border-l border-[var(--byakko-border)]"
+                                            : ""
+                                        } ${
+                                          exportLocale === lang
+                                            ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-accent)]"
+                                            : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                                        }`}
+                                      >
+                                        {lang}
+                                      </button>
+                                    ),
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleExport(item, "html")}
+                                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                                >
+                                  <FileCode2 className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                                  <span>{t("reports.saveHtml")}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleExport(item, "json")}
+                                  className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                                >
+                                  <FileJson className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                                  <span>{t("reports.saveJson")}</span>
+                                </button>
+                                {isAndroid && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() =>
+                                        void handleAndroidShare(item, "html")
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-accent)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                                    >
+                                      <Share2 className="h-3.5 w-3.5" />
+                                      <span>{t("reports.shareHtml")}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() =>
+                                        void handleAndroidShare(item, "json")
+                                      }
+                                      className="inline-flex items-center gap-1.5 rounded-[4px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-accent)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                                    >
+                                      <Share2 className="h-3.5 w-3.5" />
+                                      <span>{t("reports.shareJson")}</span>
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Nested Delete Confirmation Bar (never overflows horizontally) */}
+                          {isConfirming && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-3 py-2 text-xs">
+                              <span className="font-medium text-[var(--byakko-error)]">
+                                {t("reports.deleteConfirmPrompt")}
+                              </span>
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleDelete(item.id)}
-                                  className="rounded-[4px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-2 py-1 text-[11.5px] font-semibold text-[var(--byakko-error)] cursor-pointer"
+                                  className="rounded-[4px] bg-[var(--byakko-error)] px-3 py-1 text-[11.5px] font-semibold text-white cursor-pointer"
                                 >
                                   {t("reports.confirmDelete")}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="rounded-[4px] border border-[var(--byakko-border)] px-2 py-1 text-[11.5px] text-[var(--byakko-text-secondary)] cursor-pointer"
+                                  className="rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-3 py-1 text-[11.5px] font-medium text-[var(--byakko-text-primary)] cursor-pointer"
                                 >
                                   {t("reports.cancel")}
                                 </button>
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => setConfirmDeleteId(item.id)}
-                                aria-label={t("reports.delete")}
-                                className="rounded-[4px] border border-transparent p-1.5 text-[var(--byakko-text-muted)] hover:border-[var(--byakko-error-border)] hover:bg-[var(--byakko-error-soft)] hover:text-[var(--byakko-error)] cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-                          </div>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

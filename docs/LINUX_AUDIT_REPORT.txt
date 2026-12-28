@@ -1,0 +1,310 @@
+================================================================================
+BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛЬКО LINUX)
+================================================================================
+Дата аудита:       2026-12-28 (обновлён под v0.5.1; предыдущий: 2026-12-26)
+Версия проекта:    0.5.1 (рабочее дерево; Linux amd64 / Ubuntu & Debian-based)
+Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
+Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (private)
+Текущий коммит:    24d9dbd (main, tag v0.5.0) + незакоммиченный базис v0.5.1
+Принцип работы:    Local-first, строго read-only аудит, без телеметрии и автоизменений ОС
+
+================================================================================
+1. ЧТО РЕАЛИЗОВАНО ДЛЯ LINUX (ХРОНОЛОГИЯ ВЕРСИЙ)
+================================================================================
+- v0.1.0 (MVP, Phases 1-6):
+  * Архитектура Tauri 2 + React 19 + TypeScript (strict) + Tailwind CSS v4 + Rust + SQLite.
+  * Базовый read-only движок аудита для Ubuntu/Debian, скоринг с капом штрафов на модуль,
+    локальная БД SQLite с правами 0600, история запусков, сравнение прогонов (diff),
+    экспорт отчётов в JSON и автономный HTML, сборка первого .deb.
+- v0.1.1:
+  * Замена нативных HTML-селектов на кастомные контролы (DarkSelect, DarkSwitch) ради
+    корректного рендеринга в WebKitGTK на Linux.
+  * Полная локализация находок (EN по умолчанию + RU).
+- v0.1.2:
+  * Предупреждение для пользователей VPN при проверке отключённого файрвола (UFW/nftables)
+    с обнаружением активных VPN-интерфейсов.
+  * Кастомный NumberStepper с прокруткой колесом мыши (с блокировкой скролла страницы).
+  * Кнопка «Обзор» (Browse) для открытия каталога SQLite через xdg-open.
+  * Встроенный механизм проверки обновлений (Tauri Updater с криптоподписью minisign).
+- v0.2.0:
+  * Прозрачный Deep Audit (Root) по запросу через pkexec: пользователь видит точный
+    список выполняемых read-only модулей и редактируемое превью команды перед запуском.
+- v0.3.0:
+  * Добавлен 8-й модуль: Applications & Packages Hygiene (APT sources, Snap classic/devmode,
+    Flatpak широкие права).
+  * Кликабельные приоритетные находки в Обзоре с переходом к деталям и рекомендациям.
+- v0.4.0:
+  * Полный редизайн в визуальном языке Byakko Quiet Instrument:
+    - сворачиваемая левая навигационная панель (56px иконки <-> 204px с подписями);
+    - 4 экрана: Обзор (Master-Detail + 2x4 матрица модулей + унифицированный 4-блочный
+      инспектор находок), Модули аудита, Отчёты и история, Настройки;
+    - 8 WCAG AA тем (>= 4.5:1): 4 палитры (Soft Graphite, Warm Neutral, Arctic Neutral,
+      Byakko Ink) x Dark/Light, сохранение в SQLite без миграции схемы, хоткей KeyT.
+  * Handover-документация: docs/PROJECT_CONTEXT.md и docs/DESIGN_SYSTEM.md.
+  * Опубликован первый GitHub Release v0.4.0 (.deb, .deb.sig, latest.json).
+- v0.5.0 (текущая сборка):
+  * Поддержка кроссплатформенной архитектуры в ядре без регрессий для Linux;
+    Linux-ветка полностью сохранена, проверена тестами и пересобрана в .deb v0.5.0.
+
+================================================================================
+2. АРХИТЕКТУРА И КАРТА КОДОВОЙ БАЗЫ (LINUX + ЯДРО)
+================================================================================
+
+2.1. Стек
+- Desktop shell:   Tauri 2 (WebKitGTK 4.1 + GTK 3 на Linux)
+- Frontend:        React 19, TypeScript (strict + noUncheckedIndexedAccess), Vite 6.4.6,
+                   Tailwind CSS v4, lucide-react
+- Backend:         Rust (edition 2021), rusqlite (bundled SQLite), serde, chrono, uuid
+- Хранилище:       Локальная SQLite БД + файл-миграции, права 0600 на Linux
+
+2.2. Frontend (src/ — 19 файлов, 6 877 строк)
+  src/main.tsx                             (10 строк)   — точка входа React
+  src/App.tsx                              (367 строк)  — состояние, IPC, синхронизация тем, KeyT
+  src/app/Layout.tsx                       (207 строк)  — top bar 46px + rail 56px <-> 204px
+  src/styles/globals.css                   (315 строк)  — CSS-токены 8 WCAG AA тем (без color-mix)
+  src/features/dashboard/DashboardPage.tsx (638 строк)  — лента телеметрии, фильтры, 2x4 матрица, инспектор
+  src/features/audit/AuditPage.tsx         (261 строка) — список и запуск всех 8 Linux-модулей
+  src/features/reports/ReportsPage.tsx     (682 строки) — История, Сравнение (Diff), Экспорт JSON/HTML
+  src/features/settings/SettingsPage.tsx   (638 строк)  — Тема, Язык, SQLite/Retention/Browse, Updates, Root, Privacy
+  src/shared/api/sentinelApi.ts            (133 строки) — типизированный клиент Tauri invoke()
+  src/shared/types/index.ts                (193 строки) — TS-контракты моделей аудита
+  src/shared/i18n/index.tsx                (70 строк)   — провайдер локализации EN/RU
+  src/shared/i18n/locales/en.json          (312 строк)  — 252 ключа (английский, по умолчанию)
+  src/shared/i18n/locales/ru.json          (312 строк)  — 252 ключа (русский, 100% паритет)
+  src/shared/i18n/findingLocalizer.ts      (1253 строки)— локализация описаний, влияния и рекомендаций
+  src/shared/ui/Controls.tsx               (315 строк)  — DarkSelect, DarkSwitch, wheel-locked NumberStepper
+  src/shared/ui/ElevatedAuditModal.tsx     (344 строки) — модалка Deep Audit с превью команды pkexec
+  src/shared/ui/FindingCard.tsx            (201 строка) — карточка и детализация находки
+  src/shared/ui/Primitives.tsx             (115 строк)  — базовые бейджи, код-спаны, разделители
+  src/shared/ui/auditHelpers.ts            (111 строк)  — сортировка, цвета критичности, форматирование
+
+2.3. Backend Rust (Core + Linux — 28 файлов, 7 397 строк; без platform/windows/)
+  src-tauri/src/main.rs                    (35 строк)   — вход, обработка --privileged-probe
+  src-tauri/src/lib.rs                     (50 строк)   — инициализация Tauri, плагинов и IPC
+  src-tauri/src/error.rs                   (62 строки)  — типизированные ошибки приложения
+  src-tauri/src/models/mod.rs              (230 строк)  — модели AuditRun, Finding, AppPreferences и др.
+  src-tauri/src/commands/mod.rs            (172 строки) — 15 Tauri IPC-команд
+  src-tauri/src/engine/runner.rs           (48 строк)   — оркестратор прогона модулей
+  src-tauri/src/engine/scoring.rs          (180 строк)  — расчёт индекса безопасности и покрытия
+  src-tauri/src/engine/traits.rs           (15 строк)   — трейт AuditModule
+  src-tauri/src/engine/command_runner.rs   (601 строка) — безопасный запуск только allowlist-команд
+  src-tauri/src/engine/privileged.rs       (387 строк)  — план и выполнение Deep Audit через pkexec
+  src-tauri/src/platform/mod.rs            (205 строк)  — детекция ОС/дистрибутива (Ubuntu/Debian)
+  src-tauri/src/platform/linux/mod.rs      (33 строки)  — регистрация 8 Linux-модулей
+  src-tauri/src/platform/linux/firewall.rs (473 строки) — модуль 1: Firewall & VPN
+  src-tauri/src/platform/linux/network.rs  (407 строк)  — модуль 2: Network & Listening Ports
+  src-tauri/src/platform/linux/ssh.rs      (464 строки) — модуль 3: SSH Configuration
+  src-tauri/src/platform/linux/updates.rs  (362 строки) — модуль 4: System Updates
+  src-tauri/src/platform/linux/permissions.rs (456 стр.)— модуль 5: Users & Permissions
+  src-tauri/src/platform/linux/startup.rs  (338 строк)  — модуль 6: Startup & Services
+  src-tauri/src/platform/linux/security_config.rs (421) — модуль 7: Kernel, AppArmor & Disk Encryption
+  src-tauri/src/platform/linux/applications.rs (762 стр.)— модуль 8: Applications & Packages Hygiene
+  src-tauri/src/storage/mod.rs             (67 строк)   — инициализация SQLite + права 0600
+  src-tauri/src/storage/migrations.rs      (124 строки) — схема и версионирование миграций
+  src-tauri/src/storage/repository.rs      (745 строк)  — CRUD для запусков, настроек и статистики
+  src-tauri/src/reporting/mod.rs           (134 строки) — экспорт отчётов с правами 0600
+  src-tauri/src/reporting/diff.rs          (197 строк)  — сравнение двух прогонов (new/resolved/persisting)
+  src-tauri/src/reporting/json_exporter.rs (71 строка)  — версионированный JSON-экспорт
+  src-tauri/src/reporting/html_exporter.rs (408 строк)  — автономный HTML-отчёт с XSS-экранированием
+
+2.4. Зарегистрированные Tauri IPC-команды (15 шт.)
+  1. get_app_info               9.  get_latest_audit
+  2. get_preferences            10. get_audit_by_id
+  3. update_preferences         11. list_audit_history
+  4. get_storage_stats          12. delete_audit
+  5. open_storage_directory     13. compare_audits
+  6. run_security_audit         14. export_audit_report
+  7. get_privileged_audit_plan  15. list_report_exports
+  8. run_privileged_audit
+
+================================================================================
+3. ДЕТАЛИЗАЦИЯ 8 LINUX-МОДУЛЕЙ АУДИТА (СТРОГО READ-ONLY)
+================================================================================
+1. Firewall & VPN (firewall.rs):
+   - Читает /etc/ufw/ufw.conf, /sys/class/net; запускает ufw / nft / iptables / firewall-cmd.
+   - Проверяет активность и политики файрвола, детектирует активные VPN-интерфейсы (tun/wg/
+     tailscale/nordlynx и др.) и предупреждает о риске обрыва VPN при включении UFW без правил.
+   - Поддерживает Deep Audit (pkexec) для чтения полных правил ufw/nft/iptables.
+
+2. Network & Ports (network.rs):
+   - Запускает ss (-tulnp) для анализа слушающих TCP/UDP сокетов.
+   - Классифицирует область привязки (loopback vs LAN/wildcard 0.0.0.0 / ::), выявляет
+     открытые порты и связанные процессы.
+
+3. SSH Hardening (ssh.rs):
+   - Читает /etc/ssh/sshd_config и include-конфиги (/etc/ssh/sshd_config.d/*), при наличии
+     проверяет через sshd.
+   - Корректно соблюдает правило OpenSSH «first-match-wins» и игнорирует Match-блоки при
+     оценке глобальных директив (PermitRootLogin, PasswordAuthentication и др.).
+
+4. System Updates (updates.rs):
+   - Читает /etc/apt/apt.conf.d/20auto-upgrades, /var/lib/apt/periodic/update-success-stamp,
+     /var/cache/apt/pkgcache.bin, /var/lib/apt/lists.
+   - Запускает /usr/lib/update-notifier/apt-check и apt-get -s (simulation, строго read-only).
+   - Оценивает количество доступных обычных и security-обновлений и статус автообновлений.
+
+5. Users & Permissions (permissions.rs):
+   - Читает /etc/passwd, проверяет права /etc/shadow, запрашивает группы через getent.
+   - Детектирует лишние аккаунты с UID 0, проверяет участников привилегированных групп (sudo/
+     wheel/adm/docker).
+   - С правами Deep Audit (pkexec) проверяет /etc/sudoers и /etc/sudoers.d на NOPASSWD и
+     wildcard-правила (без прав root честно помечает проверку как требующую повышения).
+
+6. Startup & Services (startup.rs):
+   - Читает /etc/xdg/autostart и пользовательские .desktop-файлы (учитывая флаг Hidden=true),
+     проверяет подозрительные пути запуска (например, /var/tmp/).
+   - Запускает systemctl для инвентаризации включённых systemd-юнитов.
+
+7. Security Config / Kernel & Encryption (security_config.rs):
+   - Читает sysctl-параметры ядра через /proc/sys:
+     * kernel/randomize_va_space (ASLR)
+     * kernel/kptr_restrict
+     * kernel/dmesg_restrict
+     * kernel/yama/ptrace_scope
+     * fs/protected_hardlinks, fs/protected_symlinks
+     * net/ipv4/tcp_syncookies
+   - Проверяет LSM / AppArmor (/sys/kernel/security/lsm, /sys/module/apparmor/parameters/enabled,
+     aa-status --enabled).
+   - Проверяет шифрование диска LUKS (/etc/crypttab и lsblk TYPE/FSTYPE).
+
+8. Applications & Packages Hygiene (applications.rs):
+   - Парсит legacy (/etc/apt/sources.list) и DEB822 (/etc/apt/sources.list.d/*.sources)
+     источники APT на сторонние/небезопасные репозитории.
+   - Инспектирует Snap-пакеты (snap list) на режимы classic и devmode.
+   - Инспектирует Flatpak-приложения (flatpak) на чрезмерно широкие разрешения (host fs и др.).
+
+================================================================================
+4. БЕЗОПАСНОСТЬ И ИНВАРИАНТЫ ЯДРА (LINUX)
+================================================================================
+- Строгий allowlist бинарников (src-tauri/src/engine/command_runner.rs):
+  Разрешены только фиксированные абсолютные пути Linux:
+    /usr/bin/systemctl, /bin/systemctl, /usr/bin/ss, /bin/ss,
+    /usr/lib/update-notifier/apt-check, /usr/bin/apt-get, /usr/bin/getent,
+    /usr/sbin/ufw, /sbin/ufw, /usr/sbin/nft, /sbin/nft,
+    /usr/sbin/iptables, /sbin/iptables, /usr/bin/firewall-cmd,
+    /usr/sbin/aa-status, /sbin/aa-status, /usr/sbin/sshd, /sbin/sshd,
+    /usr/bin/lsblk, /bin/lsblk, /usr/bin/xdg-open, /usr/bin/pkexec,
+    /usr/bin/snap, /usr/bin/flatpak.
+- Изоляция окружения дочерних процессов:
+  * Аргументы проверяются на NUL-байты (rejects_nul_byte_arguments).
+  * Задаётся чистое окружение: LC_ALL=C, LANG=C, PATH=/usr/sbin:/usr/bin:/sbin:/bin.
+  * Прямой вызов sh / bash отсутствует во всём production-коде Rust.
+- Привилегированный режим (pkexec):
+  * Строгий allowlist модулей, которым разрешён privileged-прогон; неизвестные или
+    непривилегированные модули отклоняются (покрыто unit-тестами).
+  * Вызывается сам бинарник Byakko Sentinel в режиме --privileged-probe (read-only),
+    пользователь видит команду заранее и подтверждает её через системный Polkit.
+- Защита данных на диске и в UI:
+  * Файл SQLite и экспортированные отчёты (JSON/HTML) создаются с правами 0600 (проверено
+    unit-тестами sets_restrictive_file_permissions и writes_json_and_html_reports_with_restrictive_permissions).
+  * HTML-экспорт экранирует все пользовательские/системные строки (тест предотвращения XSS)
+    и добавляет строгий meta CSP: default-src 'none'; style-src 'unsafe-inline';.
+  * CSP окна приложения: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+    img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost.
+  * В production-коде Rust: 0 блоков unsafe, 0 shell-инъекций, 0 неконтролируемых unwrap().
+
+================================================================================
+5. РЕЗУЛЬТАТЫ ТЕХНИЧЕСКОГО АУДИТА (2026-12-28 — ПРЕДРЕЛИЗНЫЙ АУДИТ v0.5.1)
+================================================================================
+Агент: byakko-linux (по директивам docs/SYNC_BOARD.md)
+
+5.1. Проверка общих файлов v0.5.1 на регрессии Linux
+- Проверен полный diff рабочего дерева (v0.5.0 -> v0.5.1):
+  * UI: src/App.tsx, Layout.tsx, DashboardPage.tsx, AuditPage.tsx, ReportsPage.tsx,
+    SettingsPage.tsx, FindingCard.tsx, globals.css, localizedReportRenderer.ts.
+    - На Linux (osFamily === "linux") скрыты Android-специфичные панели (AndroidSelfCheckPanel,
+      Android Share, Open System Settings), сохранена десктопная раскладка (md+/lg+),
+      кнопка Deep Audit (Root) и кнопка Browse для каталога SQLite.
+    - capabilities/desktop.json корректно сохраняет updater:default для ["linux","windows","macOS"].
+    - Версии синхронизированы до 0.5.1 в package.json, Cargo.toml, tauri.conf.json и src/App.tsx.
+  * Экспорт отчётов (JSON/HTML, RU/EN) и Deep Audit (pkexec):
+    - Локализованный рендерер (src/shared/reporting/localizedReportRenderer.ts) сохраняет
+      XSS-экранирование (escapeHtml) и строгий meta CSP (default-src 'none'; style-src 'unsafe-inline';)
+      для обоих языков (RU/EN).
+    - Deep Audit (pkexec): /usr/bin/pkexec доступен, build_privileged_audit_plan() возвращает
+      elevation_method = "pkexec" и 5 allowlisted read-only модулей (firewall, network,
+      permissions, security_config, ssh), покрыто новым unit-тестом.
+
+5.2. Найденные и исправленные проблемы (зафиксировано для byakko-main)
+1. [ИСПРАВЛЕНО] Регрессия обработки ошибок обновлений на Desktop/Linux:
+   - Проблема: в src/shared/api/sentinelApi.ts функция checkForAppUpdate() содержала
+     catch { return null; }, что молча превращало любые ошибки сети / HTTP 404 / подписи
+     в статус «Последняя версия» (up_to_date) в SettingsPage.tsx.
+   - Правки (общие файлы):
+     * src/shared/api/sentinelApi.ts — восстановлен прямой возврат check() без глотания ошибок.
+     * src/App.tsx — автопроверка при старте ограничена условием osFamily !== "android"
+       (ошибки фонового запроса по-прежнему безопасно перехватываются .catch()).
+2. [ИСПРАВЛЕНО] Fallback "auto" и валидация в write_rendered_report_file / export_audit_report:
+   - Проблема: при сбое нативного диалога сохранения pickReportSavePath() возвращал "auto",
+     но write_rendered_report_file не обрабатывал "auto" (писал файл ./auto в CWD) и не
+     проверял существование audit_id до записи; export_audit_report при "auto" не создавал
+     каталог <app_data_dir>/exports.
+   - Правки (общие файлы):
+     * src-tauri/src/reporting/mod.rs — выделена общая функция write_rendered_content_to_file()
+       с правами 0600 на Unix (переиспользуется в write_report_to_file и write_rendered_report_file).
+     * src-tauri/src/commands/mod.rs — добавлен общий resolve_export_path() с поддержкой "auto"
+       и созданием <app_data_dir>/exports (права 0700 на Unix); в write_rendered_report_file
+       добавлена проверка существования audit_id в SQLite до записи файла.
+3. [ДОБАВЛЕНО] Тестовое покрытие Linux/отчётов:
+   - src-tauri/src/reporting/mod.rs: writes_rendered_localized_report_with_restrictive_permissions
+     (проверка UTF-8 RU HTML и прав 0600 на Unix).
+   - src-tauri/src/engine/privileged.rs: builds_linux_pkexec_privileged_plan_with_five_probes
+     (проверка плана pkexec и 5 allowlisted модулей на Linux).
+
+5.3. Результаты прогона проверок (2026-12-28)
+- TypeScript (npx tsc --noEmit):                  PASS (0 ошибок)
+- Frontend build (vite build):                    PASS (1615 модулей, 4.72s; JS 510.97 kB / 136.29 kB gzip)
+- Локализация (en.json vs ru.json):               PASS (282 / 282 ключа, 0 расхождений)
+- Аудит npm-зависимостей (npm audit):             PASS (0 уязвимостей: 0 critical/high/moderate/low)
+- Rust Clippy (--all-targets -- -D warnings):     PASS (0 предупреждений)
+- Rust Unit-тесты (cargo test --lib):             PASS (69 / 69)
+- Интеграционный тест на живом Ubuntu-хосте:      PASS (1 / 1: runs_real_readonly_platform_audit_and_persists_to_sqlite, 3.98s)
+- Проверка unsafe в src-tauri/src/:               PASS (0 блоков unsafe)
+- Проверка окружения для релизной сборки .deb:
+  * /usr/bin/pkexec:                              OK (исполняемый)
+  * ~/.config/byakko-sentinel/updater.key:        OK (права 0600, готов к подписи v0.5.1)
+- Статус .deb v0.5.1:                             ГОТОВ К ПЕРЕСБОРКЕ (ожидает отмашки byakko-main после коммита)
+
+================================================================================
+6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64)
+================================================================================
+Команда сборки:
+  npx tauri build --bundles deb (с подписью TAURI_SIGNING_PRIVATE_KEY)
+Время компиляции: 1m 07s (Rust release profile: 50.91s)
+
+Собранные артефакты:
+1. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.0_amd64.deb
+   - Размер:       6 477 748 байт (6.18 MiB), Installed-Size: 19690 KiB
+   - Пакет:        byakko-sentinel 0.5.0 (amd64)
+   - Зависимости:  libwebkit2gtk-4.1-0, libgtk-3-0
+   - SHA-256:      90579a75579e131411519b9eeaafbd511ff6c10877fe08f0cd86e97e44754b36
+
+2. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.0_amd64.deb.sig
+   - Размер:       440 байт
+   - SHA-256:      c7ac61ccc4561450007339f12dbdcc187995304f9be0561fe3446a95683d40d9
+
+================================================================================
+7. ОГРАНИЧЕНИЯ, РИСКИ И РЕКОМЕНДАЦИИ (LINUX)
+================================================================================
+1. Поддержка дистрибутивов:
+   - Текущая Linux-реализация ориентирована на Ubuntu / Debian (apt, dpkg, ufw, apparmor).
+   - На дистрибутивах без Debian-базы (Fedora, Arch, openSUSE) платформа честно помечается
+     как ещё не поддерживаемая для полного цикла проверок. Расширение на rpm/pacman/dnf —
+     следующий этап дорожной карты.
+2. Автообновление и приватный репозиторий:
+   - Endpoint в tauri.conf.json указывает на github.com/byakko-rl/byakko-sentinel/releases/
+     latest/download/latest.json. Пока репозиторий приватный, встроенный updater без токена
+     будет получать HTTP 404. Решение: открыть репозиторий либо выделить публичный repo под
+     релизы.
+3. Ожидание пересборки .deb v0.5.1:
+   - Текущий собранный локально .deb соответствует v0.5.0; кодовая база v0.5.1 полностью
+     проверена на Linux и готова к подписанной сборке .deb после отмашки byakko-main.
+4. Аудит Rust-зависимостей (cargo-audit):
+   - npm audit пройден (0 уязвимостей), для регулярного контроля crates в Cargo.lock
+     рекомендуется добавить cargo-audit в CI.
+5. CSP style-src 'unsafe-inline':
+   - Используется для динамических inline-стилей и CSS-переменных WebKitGTK; при этом
+     script-src строго ограничен 'self', что блокирует выполнение сторонних скриптов.
+================================================================================
+КОНЕЦ ОТЧЁТА
+================================================================================

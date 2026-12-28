@@ -1,0 +1,133 @@
+# Byakko Sentinel — Аудит реализации версии для Windows 10/11 (`v0.5.0` → `v0.5.1`)
+
+> **Область аудита**: Windows-версия Byakko Sentinel (базис `v0.5.0`: коммиты `03426d5`..`24d9dbd` + доработки P1/P2 под `v0.5.1`).  
+> **Релиз `v0.5.0`**: [Byakko Sentinel v0.5.0](https://github.com/byakko-rl/byakko-sentinel/releases/tag/v0.5.0) (`Byakko.Sentinel_0.5.0_x64-setup.exe`, 4.11 МБ + `.sig` + `latest.json`).  
+> **Последнее обновление отчёта**: 2026-12-28 (`byakko-windows`).
+
+---
+
+## 1. Сводка проделанной работы
+
+### Коммиты Windows-версии
+| Коммит | Описание |
+| :--- | :--- |
+| `03426d5` | Реализация 8 read-only модулей аудита Windows 10/11, расширение `command_runner.rs`, одноразовый UAC (`RunAs`), локализация EN/RU (`findingLocalizer.ts`, `en.json`, `ru.json`), `icon.ico`, NSIS в `tauri.conf.json` и матрица CI `windows-latest`. |
+| `e165175` | Исправление Windows-специфичных предупреждений Clippy (`unused_variables`, `needless_return`). |
+| `ecee619` | Ограничение `use std::env` в `platform/mod.rs` для `#[cfg(not(target_os = "windows"))]`. |
+| `24d9dbd` | Включение end-to-end интеграционного теста `tests/engine_integration.rs` на Windows (реальный прогон всех 8 модулей на раннере `windows-latest` + SQLite + экспорт JSON/HTML + diff). |
+
+### Статус проверок
+- **TypeScript / Vite**: `npx tsc --noEmit && npm run build` — 0 ошибок.
+- **i18n parity**: `252` ключа в `en.json` и `ru.json` — 100% совпадение.
+- **Unit-тесты Rust**: **53/53** (включая **16** новых тестов Windows-парсеров, выполняющихся и на Linux, и на Windows).
+- **Интеграционный тест**: `runs_real_readonly_platform_audit_and_persists_to_sqlite` — пройден на `ubuntu-24.04` и `windows-latest`.
+- **Clippy**: `cargo clippy --all-targets -- -D warnings` — 0 предупреждений на обеих ОС.
+- **Сборка и подпись CI**: `publish-release (windows-latest, nsis)` — `success` (22m 09s), `Byakko.Sentinel_0.5.0_x64-setup.exe` и `.exe.sig` опубликованы.
+
+---
+
+## 2. Инвентаризация Windows-компонентов
+
+### 2.1. Восемь read-only модулей (`src-tauri/src/platform/windows/`)
+
+| Модуль | Файл | Что проверяет (read-only) | Правила (`rule_id`) | Права |
+| :--- | :--- | :--- | :--- | :--- |
+| **Platform Core** | `mod.rs` | Версия/билд ОС (`CurrentVersion`, корректное определение Windows 11 по `CurrentBuildNumber >= 22000`), статус UAC-токена по SID (`S-1-16-12288` / `S-1-16-16384` в `whoami /groups`) | `SystemInfo` | Обычный пользователь |
+| **Firewall** | `firewall.rs` | Профили `Domain`, `Private`, `Public` (`Get-NetFirewallProfile` с fallback на реестр `FirewallPolicy`), политика входящих подключений по умолчанию, обнаружение VPN-адаптеров (`Wintun`, `WireGuard`, `TAP-Windows`, `OpenVPN`, `sing-box` и др.) | `WIN_FIREWALL_ALL_PROFILES_ACTIVE`, `WIN_FIREWALL_PROFILE_DISABLED`, `WIN_FIREWALL_DEFAULT_INBOUND_ALLOW`, `WIN_FIREWALL_STATUS_UNAVAILABLE` | Обычный пользователь |
+| **Updates** | `updates.rs` | Тип запуска службы `wuauserv` (реестр `Start`), политика `NoAutoUpdate`, маркеры `RebootPending`/`RebootRequired`, дата последнего HotFix (`Get-HotFix`) | `WIN_UPDATES_SERVICE_DISABLED`, `WIN_UPDATES_AUTO_DISABLED_BY_POLICY`, `WIN_UPDATES_REBOOT_PENDING`, `WIN_UPDATES_STALE`, `WIN_UPDATES_HEALTHY`, `WIN_UPDATES_STATUS_UNAVAILABLE` | Обычный пользователь |
+| **Remote Access (SSH/RDP)** | `ssh.rs` | Статус RDP (`fDenyTSConnections`), обязательность NLA (`UserAuthentication`), наличие и конфиг OpenSSH Server (`%ProgramData%\ssh\sshd_config` — first-match-wins) | `WIN_RDP_ENABLED_NO_NLA`, `WIN_RDP_ENABLED_WITH_NLA`, `WIN_RDP_DISABLED`, `WIN_SSH_NOT_INSTALLED`, `WIN_SSH_PERMIT_EMPTY_PASSWORDS`, `WIN_SSH_PASSWORD_AUTH_ENABLED`, `WIN_SSH_PASSWORD_AUTH_DISABLED` | Обычный пользователь (чтение защищённого `sshd_config` — опционально Админ) |
+| **Network** | `network.rs` | Слушающие TCP/UDP сокеты (`netstat -ano`), сопоставление PID → имя процесса (`tasklist /FO CSV /NH`), разделение loopback vs внешние, чувствительные порты (`445`, `139`, `3389`, `5985`, БД и др.), проверка **SMBv1** (`SMB1` / `mrxsmb10`) | `WIN_NETWORK_SMBV1_ENABLED` + общие `NETWORK_SENSITIVE_PORT_EXPOSED`, `NETWORK_EXPOSED_SERVICES`, `NETWORK_NO_EXTERNAL_EXPOSURE`, `NETWORK_LOOPBACK_SERVICES` | Обычный пользователь |
+| **Startup** | `startup.rs` | Ветки реестра `HKCU`/`HKLM` (`Run`, `RunOnce`, `WOW6432Node\...\Run`), папки `Startup` (текущего и всех пользователей), эвристика временных/подозрительных путей (`Temp`, `Users\Public`, `-EncodedCommand`, `mshta`, `certutil`) | `WIN_STARTUP_UNUSUAL_PATH`, `WIN_STARTUP_HIGH_COUNT`, `WIN_STARTUP_INVENTORY` | Обычный пользователь |
+| **Permissions** | `permissions.rs` | Политика **UAC** (`EnableLUA`, `ConsentPromptBehaviorAdmin`), встроенная учётная запись **Guest** (по SID `*-501`), состав локальной группы **Администраторы** (по SID `S-1-5-32-544`) | `WIN_PERMISSIONS_UAC_DISABLED`, `WIN_PERMISSIONS_UAC_NO_PROMPT`, `WIN_PERMISSIONS_UAC_ENABLED`, `WIN_PERMISSIONS_GUEST_ENABLED`, `WIN_PERMISSIONS_MANY_ADMINS`, `WIN_PERMISSIONS_ADMINS_INVENTORY` | Обычный пользователь |
+| **Security Config** | `security_config.rs` | Версия ОС, **Microsoft Defender** (`Get-MpComputerStatus`: RTP, Tamper Protection, возраст сигнатур), **BitLocker** (`manage-bde -status`), **UEFI Secure Boot**, **SmartScreen**, **LSA Protection** (`RunAsPPL`) | `SEC_OS_IDENTIFIED`, `WIN_SEC_DEFENDER_DISABLED`, `WIN_SEC_DEFENDER_ACTIVE`, `WIN_SEC_DEFENDER_TAMPER_OFF`, `WIN_SEC_DEFENDER_SIGNATURES_STALE`, `WIN_SEC_BITLOCKER_ENABLED`, `WIN_SEC_BITLOCKER_DISABLED`, `WIN_SEC_BITLOCKER_ELEVATION_REQUIRED`, `WIN_SEC_SECURE_BOOT_ENABLED`, `WIN_SEC_SECURE_BOOT_DISABLED`, `WIN_SEC_SMARTSCREEN_DISABLED`, `WIN_SEC_LSA_PROTECTION_ENABLED`, `WIN_SEC_LSA_PROTECTION_OFF` | BitLocker требует UAC (`requires_elevation: true`) |
+| **Applications** | `applications.rs` | Политика выполнения PowerShell (`Get-ExecutionPolicy -List`), режим разработчика (`AllowDevelopmentWithoutDevLicense`), инвентаризация установленных программ (`HKLM`/`HKCU\...\Uninstall`) | `WIN_APPS_PS_EXEC_POLICY_PERMISSIVE`, `WIN_APPS_PS_EXEC_POLICY_OK`, `WIN_APPS_DEVELOPER_MODE_ENABLED`, `WIN_APPS_INVENTORY` | Обычный пользователь |
+
+### 2.2. Инфраструктура, UAC, UI и сборка
+- **`src-tauri/src/engine/command_runner.rs`**:
+  - Allowlist из 12 Windows-бинарников, разрешаемых строго относительно `%SystemRoot%\System32` (без поиска в пользовательском `PATH`).
+  - Санитизация окружения (оставляются только системные переменные Windows + безопасный `PATH`).
+  - Флаг `CREATE_NO_WINDOW` (`0x0800_0000`) — чёрные окна консоли не всплывают.
+  - Хелпер `run_readonly_powershell` с принудительной кодировкой `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`, `-NoProfile -NonInteractive -WindowStyle Hidden`.
+  - Одноразовый запуск с UAC (`run_self_windows_elevated_probe`) через `Start-Process -Verb RunAs -Wait` и передачей аргументов через env-переменные (`BYAKKO_PROBE_EXE`, `BYAKKO_PROBE_MODULES`, `BYAKKO_PROBE_OUT`) + детекция отмены UAC (`NativeErrorCode == 1223`).
+- **`src-tauri/src/main.rs` & `src-tauri/src/engine/privileged.rs`**:
+  - Добавлен CLI-режим `--privileged-probe-file <csv> <output_path>` (нужен, т.к. GUI-процесс Windows с `windows_subsystem = "windows"` не наследует stdout родителя при `RunAs`).
+  - В `PrivilegedAuditPlan` добавлено поле `elevationMethod: "uac" | "pkexec"` и нативные Windows-команды для предпросмотра.
+- **UI и локализация**:
+  - `ElevatedAuditModal.tsx` переключает заголовок, описание, заметку безопасности и кнопку на Windows UAC.
+  - `findingLocalizer.ts` переводит на русский все `30+` новых правил `WIN_*`.
+- **Упаковка и CI**:
+  - Сгенерирована мультиразмерная `src-tauri/icons/icon.ico` (`32×32`, `128×128`, `256×256`).
+  - `tauri.conf.json`: добавлен таргет `nsis` с `installMode: "currentUser"` (установка без UAC и корректная работа автообновлений).
+  - `.github/workflows/release.yml`: матрица `ubuntu-24.04` + `windows-latest`, загрузка подписанных артефактов и единого `latest.json`.
+
+---
+
+## 3. Аудит безопасности (Security Invariants)
+
+| Инвариант | Статус | Подтверждение |
+| :--- | :---: | :--- |
+| **Строгий read-only режим** | **PASS** | Ни один из 8 Windows-модулей не вызывает `Set-*`, `reg add/delete`, `netsh ... set`, `sc config` и не изменяет файлы ОС. |
+| **Защита от Command Injection** | **PASS** | Везде используется `Command::new(path).args(...)` без `cmd /c`; `modules_csv` валидируется строгим allowlist (`[a-z_,]` + `parse_module_csv`); пути в UAC-лаунчере передаются через env-переменные, а не интерполяцию в строку скрипта. |
+| **Защита от PATH Hijacking** | **PASS** | Все Windows-утилиты разрешаются строго от `%SystemRoot%\System32\...` (с проверкой `is_absolute() && is_dir()`). |
+| **Изоляция секретов подписи** | **PASS** | Приватный ключ `updater.key` загружен в GitHub Actions Secret через stdin-редирект (`< updater.key`), нигде не печатался и не коммитился. |
+| **Локаленезависимость проверок** | **PARTIAL** | Ключевые проверки (`whoami /groups`, `Guest`, `Administrators`, `wuauserv`, `UAC`, `RDP`, `SecureBoot`, `LSA`) опираются на SID и числовые значения реестра; см. замечание по `manage-bde` ниже. |
+
+---
+
+## 4. Выявленные замечания и статус доработок (`v0.5.1`)
+
+### P1 — Выполнено (`2026-12-28`, `byakko-windows`)
+1. **[x] Платформенные формулировки в UI на Windows**:
+   - `src/app/Layout.tsx` и `src/features/dashboard/DashboardPage.tsx`: кнопка в шапке и в инспекторе находки теперь использует `privileged.winAuditButton` (`Deep Audit (Admin)` / `Глубокий аудит (Админ)`) при `osFamily === "windows"`.
+   - `src/features/settings/SettingsPage.tsx`: секция расширенного аудита на Windows использует `settings.winRootAccessTitle`, `settings.winRootAccessDescription`, `settings.winRootAccessAction` (Windows UAC, BitLocker, Windows Defender Firewall, группа Администраторы, OpenSSH).
+   - `src/features/audit/AuditPage.tsx`: баннер безопасности использует `audit.winSafetyBannerText`, а описания всех 8 модулей на Windows — `audit.winModules.<id>.description` (без упоминаний `UFW`, `APT`, `systemd`, `UID 0`, `AppArmor`, `Snap`/`Flatpak`).
+   - `src/shared/i18n/locales/ru.json`: `findings.requiresElevation` приведён к нейтральной формулировке «Для полной проверки нужны повышенные права».
+   - Паритет словарей `en.json` / `ru.json`: **282 / 282** ключей (100%).
+2. **[x] Учёт стороннего антивируса (`src-tauri/src/platform/windows/security_config.rs`)**:
+   - При выключенном `RealTimeProtectionEnabled` / `AntivirusEnabled` (или недоступном `Get-MpComputerStatus`) выполняется read-only запрос к `root/SecurityCenter2` (`AntiVirusProduct`).
+   - Декодируется битовая маска `productState` (`(state >> 12) & 0xF == 0x1`), фильтруется сам Defender, поддерживается как одиночный JSON-объект, так и массив от PowerShell `ConvertTo-Json`.
+   - При наличии активного стороннего АВ выдаётся `WIN_SEC_THIRD_PARTY_AV_ACTIVE` (`Informational / Pass`) с именами продуктов вместо ложного `Critical / Fail`; добавлена русская локализация в `src/shared/i18n/findingLocalizer.ts` и unit-тест `parses_third_party_antivirus_from_security_center2`.
+3. **[x] Локаль-независимый BitLocker (`src-tauri/src/platform/windows/security_config.rs`)**:
+   - Основной источник — `Get-BitLockerVolume -MountPoint $env:SystemDrive | Select-Object MountPoint,ProtectionStatus,VolumeStatus,EncryptionPercentage | ConvertTo-Json -Compress` (числовые/enum-поля не зависят от языка Windows).
+   - `manage-bde -status` сохранён как fallback для редакций Windows без модуля `BitLocker`.
+   - Добавлен unit-тест `parses_bitlocker_powershell_json_locale_independently`.
+
+### P2 — Выполнено частично (`2026-12-28`, `byakko-windows`)
+4. **[x] Приватная папка и защита от symlink для UAC-файла (`src-tauri/src/engine/privileged.rs`)**:
+   - Временный JSON-файл `--privileged-probe-file` перенесён из `%TEMP%` в `%LOCALAPPDATA%\Byakko Sentinel\probes\` (с безопасным fallback на `temp_dir()`).
+   - Перед чтением результата добавлена проверка `std::fs::symlink_metadata`: чтение отклоняется, если путь является symlink/reparse point или не является обычным файлом.
+   - Обновлён `shell_preview` для `SecurityConfig` на Windows (`Get-BitLockerVolume -MountPoint $env:SystemDrive`).
+5. **[x] Ускорение Windows CI (`.github/workflows/release.yml`)**:
+   - В job `publish-release` добавлен шаг `Swatinem/rust-cache@v2` (`workspaces: src-tauri`).
+6. **[ ] Расширение Windows-проверок (бэклог `v0.5.2`)**:
+   - В `startup.rs`: добавить инспекцию пользовательских/сторонних задач Планировщика (`schtasks` / `Get-ScheduledTask`), не входящих в `\Microsoft\Windows\*`.
+   - В `applications.rs`: добавить read-only проверку доступных обновлений через `winget` (если установлен).
+
+### Отчёт об изменениях общих файлов (для `byakko-main`)
+- `src/app/Layout.tsx`, `src/features/dashboard/DashboardPage.tsx`, `src/features/settings/SettingsPage.tsx`, `src/features/audit/AuditPage.tsx` — ветвление текстов только при `osFamily === "windows"`, поведение Linux и Android не затронуто.
+- `src/shared/i18n/locales/en.json`, `src/shared/i18n/locales/ru.json` — добавлено 14 новых ключей (`268 → 282`), 100% паритет; `findings.requiresElevation` в RU сделан платформенно-нейтральным.
+- `src/shared/i18n/findingLocalizer.ts` — добавлен кейс `WIN_SEC_THIRD_PARTY_AV_ACTIVE`.
+- `src-tauri/src/engine/privileged.rs` — правки строго внутри `#[cfg(target_os = "windows")]`.
+- `.github/workflows/release.yml` — добавлен `Swatinem/rust-cache@v2` в `publish-release`.
+
+### Статус проверок (`2026-12-28`, `v0.5.1`)
+- `npx tsc --noEmit && npm run build`: **PASS** (0 ошибок).
+- Паритет i18n (`en.json` / `ru.json`): **PASS** (`282 / 282`, 0 расхождений).
+- `cargo test`: **PASS** (**69/69** unit-тестов + **1/1** интеграционный тест).
+- `cargo clippy --all-targets -- -D warnings`: **PASS** (0 предупреждений).
+- `unsafe` в Rust: **0**.
+
+### P3 — Информационно
+7. **Windows SmartScreen при первом запуске `.exe`**:
+   - Установщик `Byakko.Sentinel_0.5.0_x64-setup.exe` подписан криптографическим ключом Tauri Updater (для безопасных автообновлений), но не имеет коммерческого Windows Authenticode/EV-сертификата. При первом запуске Windows SmartScreen покажет стандартное предупреждение «Система защитила ваш компьютер» («Подробнее» → «Выполнить в любом случае»).
+
+---
+
+## 5. Чеклист ручной проверки на живой Windows 10/11
+
+- [ ] Установить `Byakko.Sentinel_0.5.0_x64-setup.exe` (должен ставиться в профиль пользователя без запроса UAC).
+- [ ] Проверить отображение всех 4 палитр (Light/Dark, горячая клавиша `T`) в WebView2.
+- [ ] Запустить **Run Full Audit** от обычного пользователя — убедиться, что не мигают чёрные окна консоли и все 8 модулей возвращают реальные данные.
+- [ ] Проверить, что на русской Windows корректно определяются `Administrators`, `Guest`, `Firewall`, `netstat`, `BitLocker`.
+- [ ] Запустить **Deep Audit** → подтвердить UAC → убедиться, что `BitLocker` переходит из `Inconclusive` в реальный статус (`Protected` или `NotProtected`), а отмена UAC («Нет») корректно показывает уведомление об отмене без ошибки.
+- [ ] Проверить экспорт отчёта в JSON/HTML и кнопку **Browse** (открытие папки SQLite в Проводнике).

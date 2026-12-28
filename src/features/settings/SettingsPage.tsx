@@ -28,6 +28,7 @@ interface SettingsPageProps {
   preferences: AppPreferences;
   storageStats: StorageStats | null;
   appVersion: string;
+  osFamily?: string;
   canUseDesktopRuntime: boolean;
   onOpenElevatedAudit: () => void;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
@@ -55,11 +56,14 @@ export function SettingsPage({
   preferences,
   storageStats,
   appVersion,
+  osFamily,
   canUseDesktopRuntime,
   onOpenElevatedAudit,
   onSavePreferences,
 }: SettingsPageProps) {
   const { t } = useI18n();
+  const isAndroid = osFamily === "android";
+  const isWindows = osFamily === "windows";
   const [draft, setDraft] = useState<AppPreferences>(preferences);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -213,7 +217,7 @@ export function SettingsPage({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-7 py-5">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-7 py-5">
         <form
           id="sentinel-settings-form"
           onSubmit={handleSave}
@@ -222,7 +226,7 @@ export function SettingsPage({
           {/* 1. Appearance & Theme (4 Palettes × Light/Dark) */}
           <section className="grid grid-cols-1 gap-5 py-5 first:pt-1 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.appearanceTitle")}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
@@ -231,26 +235,26 @@ export function SettingsPage({
             </div>
 
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
                     {t("settings.themeModeLabel")}
                   </div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                  <div className="mt-0.5 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
                     {t("settings.themeModeHint")}
                   </div>
                 </div>
                 <div
                   role="group"
                   aria-label={t("settings.themeModeLabel")}
-                  className="inline-flex overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)]"
+                  className="inline-flex w-fit shrink-0 overflow-hidden rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)]"
                 >
                   <button
                     type="button"
                     onClick={() =>
                       void applyThemeImmediately(draft.themeConcept, "dark")
                     }
-                    className={`px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                    className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                       draft.themeMode === "dark"
                         ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
                         : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
@@ -263,7 +267,7 @@ export function SettingsPage({
                     onClick={() =>
                       void applyThemeImmediately(draft.themeConcept, "light")
                     }
-                    className={`border-l border-[var(--byakko-border)] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                    className={`border-l border-[var(--byakko-border)] px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                       draft.themeMode === "light"
                         ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
                         : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
@@ -275,7 +279,7 @@ export function SettingsPage({
               </div>
 
               <div>
-                <div className="mb-2 text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                <div className="mb-2 text-[13px] font-medium text-[var(--byakko-text-primary)]">
                   {t("settings.themePaletteLabel")}
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -322,7 +326,7 @@ export function SettingsPage({
           {/* 2. Localization */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.localizationTitle")}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
@@ -333,7 +337,7 @@ export function SettingsPage({
             <div className="flex flex-wrap items-center justify-between gap-4">
               <label
                 htmlFor="language-select"
-                className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                className="text-[13px] font-medium text-[var(--byakko-text-primary)]"
               >
                 {t("settings.languageLabel")}
               </label>
@@ -357,7 +361,7 @@ export function SettingsPage({
           {/* 3. Audit View & Local Storage */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.storageTitle")}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
@@ -370,11 +374,11 @@ export function SettingsPage({
                 <div>
                   <label
                     htmlFor="auto-expand-evidence"
-                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                    className="text-[13px] font-medium text-[var(--byakko-text-primary)]"
                   >
                     {t("settings.autoExpandLabel")}
                   </label>
-                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
                     {t("settings.autoExpandHint")}
                   </p>
                 </div>
@@ -392,12 +396,12 @@ export function SettingsPage({
                 <div>
                   <label
                     htmlFor="retention-days"
-                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                    className="text-[13px] font-medium text-[var(--byakko-text-primary)]"
                   >
                     {t("settings.retentionLabel")}
                   </label>
-                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
-                    {t("settings.retentionHint")}
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                    {isAndroid ? t("android.retentionHint") : t("settings.retentionHint")}
                   </p>
                 </div>
                 <NumberStepper
@@ -419,22 +423,24 @@ export function SettingsPage({
                 <div className="space-y-2 border-t border-[var(--byakko-border)] pt-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
+                      <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
                         {t("settings.dbPath")}
                       </div>
-                      <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                      <div className="mt-0.5 break-all font-mono text-xs text-[var(--byakko-text-muted)]">
                         {storageStats.databasePath}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={!canUseDesktopRuntime}
-                      onClick={() => void handleOpenFolder()}
-                      className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
-                      <span>{t("settings.openFolder")}</span>
-                    </button>
+                    {!isAndroid && (
+                      <button
+                        type="button"
+                        disabled={!canUseDesktopRuntime}
+                        onClick={() => void handleOpenFolder()}
+                        className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                        <span>{t("settings.openFolder")}</span>
+                      </button>
+                    )}
                   </div>
                   {folderError && (
                     <p className="text-[11px] text-[var(--byakko-error)]">
@@ -466,10 +472,25 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* 4. Updates & Privileges */}
+          {/* 4. Updates & Privileges (Desktop only; compact version info on Android) */}
+          {isAndroid ? (
+            <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+              <div>
+                <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
+                  {t("settings.currentVersionLabel")}
+                </h2>
+              </div>
+              <div className="text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
+                <span className="font-mono font-semibold text-[var(--byakko-text-primary)]">
+                  Byakko Sentinel v{appVersion}
+                </span>{" "}
+                · Android (Smartphones &amp; Android TV)
+              </div>
+            </section>
+          ) : (
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.updatesTitle")}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
@@ -482,11 +503,11 @@ export function SettingsPage({
                 <div>
                   <label
                     htmlFor="auto-check-updates"
-                    className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]"
+                    className="text-[13px] font-medium text-[var(--byakko-text-primary)]"
                   >
                     {t("settings.autoCheckUpdatesLabel")}
                   </label>
-                  <p className="mt-0.5 text-[11.5px] text-[var(--byakko-text-muted)]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
                     {t("settings.autoCheckUpdatesHint")}
                   </p>
                 </div>
@@ -589,11 +610,19 @@ export function SettingsPage({
 
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--byakko-border)] pt-4">
                 <div>
-                  <div className="text-[12.5px] font-medium text-[var(--byakko-text-primary)]">
-                    {t("settings.rootAccessTitle")}
+                  <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
+                    {t(
+                      isWindows
+                        ? "settings.winRootAccessTitle"
+                        : "settings.rootAccessTitle",
+                    )}
                   </div>
-                  <div className="mt-0.5 max-w-md text-[11.5px] text-[var(--byakko-text-muted)]">
-                    {t("settings.rootAccessDescription")}
+                  <div className="mt-0.5 max-w-md text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                    {t(
+                      isWindows
+                        ? "settings.winRootAccessDescription"
+                        : "settings.rootAccessDescription",
+                    )}
                   </div>
                 </div>
                 <button
@@ -603,20 +632,27 @@ export function SettingsPage({
                   className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
                 >
                   <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
-                  <span>{t("settings.rootAccessAction")}</span>
+                  <span>
+                    {t(
+                      isWindows
+                        ? "settings.winRootAccessAction"
+                        : "settings.rootAccessAction",
+                    )}
+                  </span>
                 </button>
               </div>
             </div>
           </section>
+          )}
 
           {/* 5. Privacy Guarantees */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
-              <h2 className="text-[13px] font-semibold text-[var(--byakko-text-primary)]">
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
                 {t("settings.privacyTitle")}
               </h2>
             </div>
-            <ul className="space-y-2 text-xs text-[var(--byakko-text-secondary)]">
+            <ul className="space-y-2 text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--byakko-success)]" />
                 <span>{t("settings.privacyItem1")}</span>

@@ -26,6 +26,8 @@ import type {
   StorageStats,
 } from "@/shared/types";
 import { ElevatedAuditModal } from "@/shared/ui/ElevatedAuditModal";
+import { useBackHandler } from "@/shared/ui/backNavigation";
+import { useSpatialNavigation } from "@/shared/ui/useSpatialNavigation";
 
 const DEFAULT_PREFERENCES: AppPreferences = {
   language: DEFAULT_LOCALE,
@@ -58,6 +60,7 @@ interface AppContentProps {
   onRunAudit: (modules?: ModuleId[]) => Promise<void>;
   onOpenElevatedAudit: () => void;
   onRefreshData: () => Promise<void>;
+  onAuditUpdated: (audit: AuditRun) => void;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
 }
 
@@ -76,10 +79,18 @@ function AppContent({
   onRunAudit,
   onOpenElevatedAudit,
   onRefreshData,
+  onAuditUpdated,
   onSavePreferences,
 }: AppContentProps) {
   const { t } = useI18n();
   const canRunAudit = !runtimeWarning;
+  const osFamily = appInfo?.systemInfo.osFamily;
+  const isTv = Boolean(
+    appInfo?.systemInfo.osName.toLowerCase().includes("tv"),
+  );
+
+  useSpatialNavigation(osFamily === "android");
+  useBackHandler(section !== "dashboard", () => setSection("dashboard"));
 
   return (
     <Layout
@@ -87,6 +98,8 @@ function AppContent({
       onSelectSection={setSection}
       runningAudit={runningAudit}
       canRunAudit={canRunAudit}
+      osFamily={osFamily}
+      isTv={isTv}
       onRunFullAudit={() => void onRunAudit(undefined)}
       onOpenElevatedAudit={onOpenElevatedAudit}
     >
@@ -144,6 +157,7 @@ function AppContent({
               canRunAudit={canRunAudit}
               onRunFullAudit={() => void onRunAudit(undefined)}
               onOpenElevatedAudit={onOpenElevatedAudit}
+              onAuditUpdated={onAuditUpdated}
             />
           )}
           {section === "audit" && (
@@ -151,8 +165,10 @@ function AppContent({
               latestAudit={latestAudit}
               runningAudit={runningAudit}
               canRunAudit={canRunAudit}
+              osFamily={osFamily}
               autoExpandEvidence={preferences.autoExpandEvidence}
               onRunAudit={(mods) => void onRunAudit(mods)}
+              onAuditUpdated={onAuditUpdated}
             />
           )}
           {section === "reports" && (
@@ -160,6 +176,7 @@ function AppContent({
               storageStats={storageStats}
               canUseDesktopRuntime={canRunAudit}
               autoExpandEvidence={preferences.autoExpandEvidence}
+              osFamily={osFamily}
               onDataMutated={onRefreshData}
             />
           )}
@@ -167,7 +184,8 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.4.0"}
+              appVersion={appInfo?.version ?? "0.5.1"}
+              osFamily={osFamily}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}
               onSavePreferences={onSavePreferences}
@@ -255,7 +273,7 @@ export default function App() {
       setStorageStats(stats);
       setLatestAudit(audit);
 
-      if (prefs.autoCheckUpdates) {
+      if (prefs.autoCheckUpdates && info.systemInfo.osFamily !== "android") {
         void checkForAppUpdate()
           .then((upd) => {
             if (upd) setAvailableUpdateVersion(upd.version);
@@ -352,6 +370,7 @@ export default function App() {
         onRunAudit={handleRunAudit}
         onOpenElevatedAudit={handleOpenElevatedAudit}
         onRefreshData={handleRefreshData}
+        onAuditUpdated={setLatestAudit}
         onSavePreferences={handleSavePreferences}
       />
       <ElevatedAuditModal

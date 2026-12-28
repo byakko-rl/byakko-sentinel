@@ -9,8 +9,9 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
 import { localizeFinding } from "@/shared/i18n/findingLocalizer";
-import type { Finding } from "@/shared/types";
+import type { AuditRun, Finding } from "@/shared/types";
 import { Badge, Card } from "@/shared/ui/Primitives";
+import { AndroidSelfCheckPanel } from "@/shared/ui/AndroidSelfCheckPanel";
 import { InlineCodeText } from "@/shared/ui/Controls";
 import { findingStatusTone, severityTone } from "@/shared/ui/auditHelpers";
 
@@ -18,12 +19,18 @@ interface FindingCardProps {
   finding: Finding;
   defaultExpanded?: boolean;
   compact?: boolean;
+  isAndroid?: boolean;
+  auditId?: string;
+  onAuditUpdated?: (audit: AuditRun) => void;
 }
 
 export function FindingCard({
   finding,
   defaultExpanded = false,
   compact = false,
+  isAndroid = false,
+  auditId,
+  onAuditUpdated,
 }: FindingCardProps) {
   const { t, locale } = useI18n();
   const localized = localizeFinding(finding, locale);
@@ -65,7 +72,7 @@ export function FindingCard({
               }
             : undefined
         }
-        className={`flex flex-wrap items-start justify-between gap-3 ${
+        className={`flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3 ${
           compact ? "cursor-pointer select-none" : ""
         }`}
       >
@@ -88,15 +95,15 @@ export function FindingCard({
             )}
           </div>
 
-          <h3 className="mt-2 text-[13px] font-semibold text-[var(--byakko-text-primary)] leading-snug">
+          <h3 className="mt-2 text-[13px] font-semibold text-[var(--byakko-text-primary)] leading-snug break-words">
             <InlineCodeText text={localized.title} />
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
+          <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-secondary)] break-words">
             <InlineCodeText text={localized.description} />
           </p>
         </div>
 
-        <div className="flex flex-col items-end gap-1 text-[11px] font-mono text-[var(--byakko-text-muted)] shrink-0">
+        <div className="flex flex-col items-start sm:items-end gap-1 text-[11px] font-mono text-[var(--byakko-text-muted)] sm:shrink-0 border-t border-[var(--byakko-border)] pt-2 sm:border-t-0 sm:pt-0">
           <span>
             {t("findings.component")}:{" "}
             <span className="text-[var(--byakko-text-secondary)]">
@@ -196,6 +203,16 @@ export function FindingCard({
           </pre>
         )}
       </div>
+
+      {isAndroid && finding.status === "inconclusive" && detailsOpen && (
+        <div className="mt-3">
+          <AndroidSelfCheckPanel
+            finding={finding}
+            auditId={auditId}
+            onAuditUpdated={onAuditUpdated}
+          />
+        </div>
+      )}
     </Card>
   );
 }

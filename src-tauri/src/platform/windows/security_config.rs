@@ -28,6 +28,14 @@ pub(crate) struct DefenderStatus {
     pub antivirus_signature_age: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ThirdPartyAntivirus {
+    pub display_name: String,
+    pub product_state: u32,
+    pub real_time_enabled: bool,
+    pub signatures_up_to_date: bool,
+}
+
 impl AuditCheck for SecurityConfigAudit {
     fn module_id(&self) -> ModuleId {
         ModuleId::SecurityConfig
@@ -64,6 +72,7 @@ impl AuditCheck for SecurityConfigAudit {
         });
 
         // 2. Microsoft Defender Antivirus (Real-Time Protection, Tamper Protection, Signatures)
+        //    + Third-party AV fallback via SecurityCenter2 (prevents false Critical when Kaspersky/ESET/Bitdefender etc. is active)
         match query_defender_status() {
             Some(def) => {
                 let rtp_on = def.real_time_protection_enabled.unwrap_or(false);
@@ -77,21 +86,65 @@ impl AuditCheck for SecurityConfigAudit {
                 );
 
                 if !av_on || !rtp_on {
-                    findings.push(Finding {
-                        id: Uuid::new_v4().to_string(),
-                        rule_id: "WIN_SEC_DEFENDER_DISABLED".to_string(),
-                        module: ModuleId::SecurityConfig,
-                        severity: Severity::Critical,
-                        status: FindingStatus::Fail,
-                        title: "Microsoft Defender real-time protection is disabled".to_string(),
-                        description: "Windows Defender antivirus or real-time protection is currently turned off (unless intentionally replaced by a third-party endpoint security suite).".to_string(),
-                        technical_evidence: ev.clone(),
-                        potential_impact: "Without active real-time malware protection, malicious executables and scripts can run unchecked.".to_string(),
-                        recommended_action: "Enable Real-time protection in Windows Security -> Virus & threat protection (or verify your third-party antivirus is active).".to_string(),
-                        component: "windows-defender".to_string(),
-                        requires_elevation: false,
-                        params: json!({ "antivirusEnabled": av_on, "realTimeEnabled": rtp_on }),
-                    });
+                    let third_party = query_third_party_antivirus();
+                    let active_third_party: Vec<&ThirdPartyAntivirus> = third_party
+                        .iter()
+                        .filter(|av| av.real_time_enabled)
+                        .collect();
+
+                    if !active_third_party.is_empty() {
+                        let names: Vec<String> = active_third_party
+                            .iter()
+                            .map(|av| av.display_name.clone())
+                            .collect();
+                        let av_lines: Vec<String> = active_third_party
+                            .iter()
+                            .map(|av| {
+                                format!(
+                                    "{} (productState=0x{:06X}, realTime=On, upToDate={})",
+                                    av.display_name, av.product_state, av.signatures_up_to_date
+                                )
+                            })
+                            .collect();
+                        findings.push(Finding {
+                            id: Uuid::new_v4().to_string(),
+                            rule_id: "WIN_SEC_THIRD_PARTY_AV_ACTIVE".to_string(),
+                            module: ModuleId::SecurityConfig,
+                            severity: Severity::Informational,
+                            status: FindingStatus::Pass,
+                            title: format!(
+                                "Third-party antivirus real-time protection is active ({})",
+                                names.join(", ")
+                            ),
+                            description: "Microsoft Defender real-time protection is yielded to an active third-party antivirus registered in Windows Security Center (root/SecurityCenter2).".to_string(),
+                            technical_evidence: format!(
+                                "SecurityCenter2 AntiVirusProduct:\n{}\n\nMicrosoft Defender:\n{}",
+                                av_lines.join("\n"),
+                                ev
+                            ),
+                            potential_impact: "Active third-party real-time scanning protects the system against malware while Defender stays in passive/disabled mode.".to_string(),
+                            recommended_action: "Keep your third-party antivirus product and its threat definitions up to date.".to_string(),
+                            component: "windows-defender".to_string(),
+                            requires_elevation: false,
+                            params: json!({ "products": names }),
+                        });
+                    } else {
+                        findings.push(Finding {
+                            id: Uuid::new_v4().to_string(),
+                            rule_id: "WIN_SEC_DEFENDER_DISABLED".to_string(),
+                            module: ModuleId::SecurityConfig,
+                            severity: Severity::Critical,
+                            status: FindingStatus::Fail,
+                            title: "Microsoft Defender real-time protection is disabled".to_string(),
+                            description: "Windows Defender antivirus or real-time protection is currently turned off and no active third-party antivirus was reported by Windows Security Center.".to_string(),
+                            technical_evidence: ev.clone(),
+                            potential_impact: "Without active real-time malware protection, malicious executables and scripts can run unchecked.".to_string(),
+                            recommended_action: "Enable Real-time protection in Windows Security -> Virus & threat protection (or verify your third-party antivirus is active).".to_string(),
+                            component: "windows-defender".to_string(),
+                            requires_elevation: false,
+                            params: json!({ "antivirusEnabled": av_on, "realTimeEnabled": rtp_on }),
+                        });
+                    }
                 } else {
                     findings.push(Finding {
                         id: Uuid::new_v4().to_string(),
@@ -147,10 +200,53 @@ impl AuditCheck for SecurityConfigAudit {
                 }
             }
             None => {
-                limitations.push(
-                    "Could not read Microsoft Defender status via Get-MpComputerStatus."
-                        .to_string(),
-                );
+                let third_party = query_third_party_antivirus();
+                let active_third_party: Vec<&ThirdPartyAntivirus> = third_party
+                    .iter()
+                    .filter(|av| av.real_time_enabled)
+                    .collect();
+
+                if !active_third_party.is_empty() {
+                    let names: Vec<String> = active_third_party
+                        .iter()
+                        .map(|av| av.display_name.clone())
+                        .collect();
+                    let av_lines: Vec<String> = active_third_party
+                        .iter()
+                        .map(|av| {
+                            format!(
+                                "{} (productState=0x{:06X}, realTime=On, upToDate={})",
+                                av.display_name, av.product_state, av.signatures_up_to_date
+                            )
+                        })
+                        .collect();
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "WIN_SEC_THIRD_PARTY_AV_ACTIVE".to_string(),
+                        module: ModuleId::SecurityConfig,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: format!(
+                            "Third-party antivirus real-time protection is active ({})",
+                            names.join(", ")
+                        ),
+                        description: "An active third-party antivirus product is registered in Windows Security Center (root/SecurityCenter2).".to_string(),
+                        technical_evidence: format!(
+                            "SecurityCenter2 AntiVirusProduct:\n{}",
+                            av_lines.join("\n")
+                        ),
+                        potential_impact: "Active third-party real-time scanning protects the system against malware.".to_string(),
+                        recommended_action: "Keep your third-party antivirus product and its threat definitions up to date.".to_string(),
+                        component: "windows-defender".to_string(),
+                        requires_elevation: false,
+                        params: json!({ "products": names }),
+                    });
+                } else {
+                    limitations.push(
+                        "Could not read Microsoft Defender status via Get-MpComputerStatus."
+                            .to_string(),
+                    );
+                }
             }
         }
 
@@ -352,6 +448,66 @@ pub(crate) fn parse_defender_status_json(json_str: &str) -> Option<DefenderStatu
     serde_json::from_str(json_str.trim()).ok()
 }
 
+fn query_third_party_antivirus() -> Vec<ThirdPartyAntivirus> {
+    let script = "Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Select-Object displayName,productState | ConvertTo-Json -Compress";
+    let Ok(out) = run_readonly_powershell(script, Duration::from_secs(10)) else {
+        return Vec::new();
+    };
+    if !out.success() || out.stdout.trim().is_empty() {
+        return Vec::new();
+    }
+    parse_third_party_antivirus_json(&out.stdout)
+}
+
+/// Parses `AntiVirusProduct` JSON from `root/SecurityCenter2` (either single object or array).
+/// Filters out Windows/Microsoft Defender itself so only third-party AV products are returned.
+/// Bitmask decoding (Windows Security Center standard):
+/// - `(productState >> 12) & 0xF == 0x1` -> real-time protection ON
+/// - `(productState >> 4) & 0xF == 0x0`  -> virus definitions up to date
+pub(crate) fn parse_third_party_antivirus_json(json_str: &str) -> Vec<ThirdPartyAntivirus> {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return Vec::new();
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return Vec::new();
+    };
+    let items: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(_) => vec![&val],
+        _ => return Vec::new(),
+    };
+
+    let mut out = Vec::new();
+    for item in items {
+        let Some(name) = item
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let lower_name = name.to_lowercase();
+        if lower_name.contains("windows defender") || lower_name.contains("microsoft defender") {
+            continue;
+        }
+        let Some(raw_state) = item.get("productState").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let state = raw_state as u32;
+        let scanner_nibble = (state >> 12) & 0xF;
+        let defs_nibble = (state >> 4) & 0xF;
+        out.push(ThirdPartyAntivirus {
+            display_name: name.to_string(),
+            product_state: state,
+            real_time_enabled: scanner_nibble == 0x1,
+            signatures_up_to_date: defs_nibble == 0x0,
+        });
+    }
+    out
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum BitLockerState {
     Protected(String),
@@ -361,11 +517,115 @@ pub(crate) enum BitLockerState {
 }
 
 fn query_bitlocker_status() -> BitLockerState {
+    // Primary (locale-independent): Get-BitLockerVolume returns numeric/enum fields regardless of Windows UI language.
+    let ps_script = "Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop | Select-Object MountPoint,ProtectionStatus,VolumeStatus,EncryptionPercentage | ConvertTo-Json -Compress";
+    if let Ok(ps_out) = run_readonly_powershell(ps_script, Duration::from_secs(10)) {
+        let state = parse_bitlocker_powershell_output(&ps_out.stdout, &ps_out.stderr, ps_out.exit_code);
+        if state != BitLockerState::Unavailable {
+            return state;
+        }
+    }
+
+    // Fallback: manage-bde -status (works on editions where BitLocker PowerShell cmdlets are absent).
     let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
     let Ok(out) = run_readonly_command(AllowedBinary::WinManageBde, &["-status", &sys_drive]) else {
         return BitLockerState::Unavailable;
     };
     parse_manage_bde_output(&out.stdout, &out.stderr, out.exit_code)
+}
+
+pub(crate) fn parse_bitlocker_powershell_output(
+    stdout: &str,
+    stderr: &str,
+    exit_code: Option<i32>,
+) -> BitLockerState {
+    let err_lower = stderr.to_lowercase();
+    if err_lower.contains("access is denied")
+        || err_lower.contains("0x80070005")
+        || err_lower.contains("unauthorizedaccess")
+        || err_lower.contains("permissiondenied")
+        || err_lower.contains("administrator")
+        || err_lower.contains("отказано в доступе")
+    {
+        return BitLockerState::ElevationRequired;
+    }
+
+    if exit_code != Some(0) || stdout.trim().is_empty() {
+        return BitLockerState::Unavailable;
+    }
+
+    parse_bitlocker_volume_json(stdout)
+}
+
+pub(crate) fn parse_bitlocker_volume_json(json_str: &str) -> BitLockerState {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str.trim()) else {
+        return BitLockerState::Unavailable;
+    };
+    let obj = match &val {
+        serde_json::Value::Array(arr) => match arr.first() {
+            Some(first) => first,
+            None => return BitLockerState::Unavailable,
+        },
+        serde_json::Value::Object(_) => &val,
+        _ => return BitLockerState::Unavailable,
+    };
+
+    let mount = obj
+        .get("MountPoint")
+        .and_then(|v| v.as_str())
+        .unwrap_or("C:");
+    let pct = obj
+        .get("EncryptionPercentage")
+        .and_then(|v| v.as_u64());
+
+    let protection_on = match obj.get("ProtectionStatus") {
+        Some(serde_json::Value::Number(n)) => n.as_u64().map(|x| x == 1),
+        Some(serde_json::Value::String(s)) => {
+            if s.eq_ignore_ascii_case("on") {
+                Some(true)
+            } else if s.eq_ignore_ascii_case("off") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    let volume_encrypted = match obj.get("VolumeStatus") {
+        Some(serde_json::Value::Number(n)) => match n.as_u64() {
+            Some(1) => Some(true),  // FullyEncrypted
+            Some(0) => Some(false), // FullyDecrypted
+            _ => None,
+        },
+        Some(serde_json::Value::String(s)) => {
+            let l = s.to_lowercase();
+            if l.contains("fullyencrypted") || l.contains("encrypted") {
+                Some(true)
+            } else if l.contains("fullydecrypted") || l.contains("decrypted") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    let evidence = format!(
+        "Source: Get-BitLockerVolume\nMountPoint: {mount}\nProtectionStatus: {}\nVolumeStatus: {}{}",
+        obj.get("ProtectionStatus").map(|v| v.to_string()).unwrap_or_else(|| "unknown".to_string()),
+        obj.get("VolumeStatus").map(|v| v.to_string()).unwrap_or_else(|| "unknown".to_string()),
+        pct.map(|p| format!("\nEncryptionPercentage: {p}%")).unwrap_or_default()
+    );
+
+    if protection_on == Some(true) || volume_encrypted == Some(true) {
+        return BitLockerState::Protected(evidence);
+    }
+    if protection_on == Some(false) || volume_encrypted == Some(false) {
+        return BitLockerState::NotProtected(evidence);
+    }
+
+    BitLockerState::Unavailable
 }
 
 pub(crate) fn parse_manage_bde_output(
@@ -452,6 +712,51 @@ mod tests {
         assert_eq!(parsed.real_time_protection_enabled, Some(true));
         assert_eq!(parsed.is_tamper_protected, Some(true));
         assert_eq!(parsed.antivirus_signature_age, Some(1));
+    }
+
+    #[test]
+    fn parses_third_party_antivirus_from_security_center2() {
+        // Defender (ignored) + active Kaspersky (0x41000 -> scanner=1, defs=0) + disabled Avast (0x40000 -> scanner=0)
+        let sample = r#"[
+            {"displayName":"Windows Defender","productState":393472},
+            {"displayName":"Kaspersky Standard","productState":266240},
+            {"displayName":"Avast Antivirus","productState":262144}
+        ]"#;
+        let parsed = parse_third_party_antivirus_json(sample);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].display_name, "Kaspersky Standard");
+        assert!(parsed[0].real_time_enabled);
+        assert!(parsed[0].signatures_up_to_date);
+        assert_eq!(parsed[1].display_name, "Avast Antivirus");
+        assert!(!parsed[1].real_time_enabled);
+
+        // Single JSON object (PowerShell ConvertTo-Json without array wrapper)
+        let single = r#"{"displayName":"ESET Security","productState":266240}"#;
+        let single_parsed = parse_third_party_antivirus_json(single);
+        assert_eq!(single_parsed.len(), 1);
+        assert!(single_parsed[0].real_time_enabled);
+    }
+
+    #[test]
+    fn parses_bitlocker_powershell_json_locale_independently() {
+        let protected = r#"{"MountPoint":"C:","ProtectionStatus":1,"VolumeStatus":1,"EncryptionPercentage":100}"#;
+        assert!(matches!(
+            parse_bitlocker_powershell_output(protected, "", Some(0)),
+            BitLockerState::Protected(_)
+        ));
+
+        let unprotected = r#"{"MountPoint":"C:","ProtectionStatus":0,"VolumeStatus":0,"EncryptionPercentage":0}"#;
+        assert!(matches!(
+            parse_bitlocker_powershell_output(unprotected, "", Some(0)),
+            BitLockerState::NotProtected(_)
+        ));
+
+        let denied = parse_bitlocker_powershell_output(
+            "",
+            "Get-BitLockerVolume : Access is denied. (Exception from HRESULT: 0x80070005)",
+            Some(1),
+        );
+        assert_eq!(denied, BitLockerState::ElevationRequired);
     }
 
     #[test]
