@@ -4,38 +4,73 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <!-- Quiet Graphite background -->
+    <!-- Arctic Neutral background -->
     <path
-        android:fillColor="#13161C"
+        android:fillColor="#10171B"
         android:pathData="M0,0h320v180h-320z" />
     <!-- Subtle inner border frame -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#2A313D"
+        android:strokeColor="#24323B"
         android:strokeWidth="2"
         android:pathData="M10,10h300v160h-300z" />
-    <!-- Accent top hairline -->
+    <!-- Arctic Neutral accent top hairline -->
     <path
-        android:fillColor="#4F8FF7"
+        android:fillColor="#49AAB0"
         android:pathData="M10,10h300v4h-300z" />
-    <!-- Geometric shield emblem (left-center) -->
+
+    <!-- Geometric Shield (Arctic Neutral: #172026 fill, #EBF2F4 stroke) -->
     <path
-        android:fillColor="#1B212C"
-        android:strokeColor="#4F8FF7"
-        android:strokeWidth="3"
-        android:pathData="M96,46 L132,58 L132,96 C132,118 114,132 96,138 C78,132 60,118 60,96 L60,58 Z" />
-    <!-- Inner "B" / Sentinel core glyph -->
+        android:fillColor="#172026"
+        android:strokeColor="#EBF2F4"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="miter"
+        android:pathData="M96,42 L134,57 C134,94 121,123 96,138 C71,123 58,94 58,57 Z" />
+
+    <!-- Geometric Arctic Fox silhouette inside shield -->
+    <!-- Left ear -->
     <path
-        android:fillColor="#E6EDF3"
-        android:pathData="M85,72 L100,72 C106,72 110,75 110,80 C110,83.5 108,86 105,87.5 C109,89 111.5,92 111.5,96.5 C111.5,102.5 107,106 100,106 L85,106 Z M92,78 L92,85 L99,85 C102,85 103.5,83.5 103.5,81.5 C103.5,79.5 102,78 99,78 Z M92,91 L92,100 L100,100 C103,100 105,98.5 105,95.5 C105,92.5 103,91 100,91 Z" />
-    <!-- Minimalist wordmark bars (right side) -->
+        android:fillColor="#EBF2F4"
+        android:pathData="M71,52 L85,67 L72,82 Z" />
+    <!-- Right ear -->
     <path
-        android:fillColor="#E6EDF3"
-        android:pathData="M156,74h104v8h-104z" />
+        android:fillColor="#EBF2F4"
+        android:pathData="M121,52 L107,67 L120,82 Z" />
+    <!-- Inner ear cutouts -->
     <path
-        android:fillColor="#4F8FF7"
-        android:pathData="M156,92h72v6h-72z" />
+        android:fillColor="#172026"
+        android:pathData="M74,58 L81,68 L74,76 Z" />
     <path
-        android:fillColor="#64748B"
-        android:pathData="M156,108h88v4h-88z" />
+        android:fillColor="#172026"
+        android:pathData="M118,58 L111,68 L118,76 Z" />
+    <!-- Head & muzzle -->
+    <path
+        android:fillColor="#EBF2F4"
+        android:pathData="M85,67 L107,67 L119,84 L123,93 L114,99 L118,103 L107,108 L102,121 L96,125 L90,121 L85,108 L74,103 L78,99 L69,93 L73,84 Z" />
+    <!-- Dark brow / snout split -->
+    <path
+        android:fillColor="#172026"
+        android:pathData="M73,84 L89,90 L92,102 L93,115 L99,115 L100,102 L103,90 L119,84 L117,88 L105,93 L103,104 L100,119 L97,119 L97,125 L95,125 L95,119 L92,119 L89,104 L87,93 L75,88 Z" />
+    <!-- Forehead accent diamond (#49AAB0) -->
+    <path
+        android:fillColor="#49AAB0"
+        android:pathData="M96,72 L100,78 L96,84 L92,78 Z" />
+    <!-- Eyes (#49AAB0) -->
+    <path
+        android:fillColor="#49AAB0"
+        android:pathData="M80,91 L87,94 L88,99 L81,96 Z" />
+    <path
+        android:fillColor="#49AAB0"
+        android:pathData="M112,91 L105,94 L104,99 L111,96 Z" />
+
+    <!-- Minimalist wordmark bars (right side, Arctic Neutral) -->
+    <path
+        android:fillColor="#EBF2F4"
+        android:pathData="M158,72h104v8h-104z" />
+    <path
+        android:fillColor="#49AAB0"
+        android:pathData="M158,90h72v6h-72z" />
+    <path
+        android:fillColor="#7A8E99"
+        android:pathData="M158,106h88v4h-88z" />
 </vector>

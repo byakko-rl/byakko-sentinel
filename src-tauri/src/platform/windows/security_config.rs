@@ -302,7 +302,7 @@ impl AuditCheck for SecurityConfigAudit {
                     title: "BitLocker status requires Administrator privileges to verify".to_string(),
                     description: "Standard user tokens cannot query `manage-bde -status` or `Get-BitLockerVolume`.".to_string(),
                     technical_evidence: format!(
-                        "Process elevated: {is_admin}. `manage-bde -status` returned access denied."
+                        "Process elevated: {is_admin}. `Get-BitLockerVolume` / `manage-bde -status` returned access denied."
                     ),
                     potential_impact: "Disk encryption posture cannot be confirmed without elevated inspection.".to_string(),
                     recommended_action: "Run Deep Audit (Administrator) or execute `manage-bde -status` in an elevated terminal.".to_string(),
@@ -618,14 +618,17 @@ pub(crate) fn parse_bitlocker_volume_json(json_str: &str) -> BitLockerState {
         pct.map(|p| format!("\nEncryptionPercentage: {p}%")).unwrap_or_default()
     );
 
-    if protection_on == Some(true) || volume_encrypted == Some(true) {
-        return BitLockerState::Protected(evidence);
+    // ProtectionStatus is authoritative: if protection is explicitly Off (e.g. suspended with clear key),
+    // treat as NotProtected even if VolumeStatus still reports FullyEncrypted.
+    match protection_on {
+        Some(true) => BitLockerState::Protected(evidence),
+        Some(false) => BitLockerState::NotProtected(evidence),
+        None => match volume_encrypted {
+            Some(true) => BitLockerState::Protected(evidence),
+            Some(false) => BitLockerState::NotProtected(evidence),
+            None => BitLockerState::Unavailable,
+        },
     }
-    if protection_on == Some(false) || volume_encrypted == Some(false) {
-        return BitLockerState::NotProtected(evidence);
-    }
-
-    BitLockerState::Unavailable
 }
 
 pub(crate) fn parse_manage_bde_output(
@@ -748,6 +751,13 @@ mod tests {
         let unprotected = r#"{"MountPoint":"C:","ProtectionStatus":0,"VolumeStatus":0,"EncryptionPercentage":0}"#;
         assert!(matches!(
             parse_bitlocker_powershell_output(unprotected, "", Some(0)),
+            BitLockerState::NotProtected(_)
+        ));
+
+        // Suspended BitLocker (ProtectionStatus=0 while VolumeStatus=1 FullyEncrypted) must report NotProtected
+        let suspended = r#"{"MountPoint":"C:","ProtectionStatus":0,"VolumeStatus":1,"EncryptionPercentage":100}"#;
+        assert!(matches!(
+            parse_bitlocker_powershell_output(suspended, "", Some(0)),
             BitLockerState::NotProtected(_)
         ));
 

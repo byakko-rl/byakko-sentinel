@@ -1,11 +1,11 @@
 ================================================================================
 BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛЬКО LINUX)
 ================================================================================
-Дата аудита:       2026-12-28 (обновлён под v0.5.1; предыдущий: 2026-12-26)
-Версия проекта:    0.5.1 (рабочее дерево; Linux amd64 / Ubuntu & Debian-based)
+Дата аудита:       2026-12-28 (НАРЯД #2 выполнен — единый ярлык + подписанный .deb v0.5.1)
+Версия проекта:    0.5.1 (Linux amd64 / Ubuntu & Debian-based)
 Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
 Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (private)
-Текущий коммит:    24d9dbd (main, tag v0.5.0) + незакоммиченный базис v0.5.1
+Текущий коммит:    a7af51e (main) + обновлённые PNG-иконки десктопа (единый ярлык v0.5.1)
 Принцип работы:    Local-first, строго read-only аудит, без телеметрии и автоизменений ОС
 
 ================================================================================
@@ -251,37 +251,47 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
    - src-tauri/src/engine/privileged.rs: builds_linux_pkexec_privileged_plan_with_five_probes
      (проверка плана pkexec и 5 allowlisted модулей на Linux).
 
-5.3. Результаты прогона проверок (2026-12-28)
+5.3. Результаты прогона проверок (2026-12-28, после генерации иконок НАРЯДА #2)
 - TypeScript (npx tsc --noEmit):                  PASS (0 ошибок)
-- Frontend build (vite build):                    PASS (1615 модулей, 4.72s; JS 510.97 kB / 136.29 kB gzip)
+- Frontend build (vite build):                    PASS (1615 модулей, 3.15s; JS 510.97 kB / 136.29 kB gzip)
 - Локализация (en.json vs ru.json):               PASS (282 / 282 ключа, 0 расхождений)
 - Аудит npm-зависимостей (npm audit):             PASS (0 уязвимостей: 0 critical/high/moderate/low)
 - Rust Clippy (--all-targets -- -D warnings):     PASS (0 предупреждений)
 - Rust Unit-тесты (cargo test --lib):             PASS (69 / 69)
-- Интеграционный тест на живом Ubuntu-хосте:      PASS (1 / 1: runs_real_readonly_platform_audit_and_persists_to_sqlite, 3.98s)
+- Интеграционный тест на живом Ubuntu-хосте:      PASS (1 / 1: runs_real_readonly_platform_audit_and_persists_to_sqlite, 4.20s)
 - Проверка unsafe в src-tauri/src/:               PASS (0 блоков unsafe)
-- Проверка окружения для релизной сборки .deb:
-  * /usr/bin/pkexec:                              OK (исполняемый)
-  * ~/.config/byakko-sentinel/updater.key:        OK (права 0600, готов к подписи v0.5.1)
-- Статус .deb v0.5.1:                             ГОТОВ К ПЕРЕСБОРКЕ (ожидает отмашки byakko-main после коммита)
+- Единый фирменный ярлык (PNG десктопа из src-tauri/icons/master-icon.png, ffmpeg lanczos RGBA):
+  * src-tauri/icons/32x32.png:                    32×32, 8-bit/color RGBA (2 061 байт)
+  * src-tauri/icons/128x128.png:                  128×128, 8-bit/color RGBA (19 242 байт)
+  * src-tauri/icons/128x128@2x.png:               256×256, 8-bit/color RGBA (70 674 байт)
+  * src-tauri/icons/icon.png:                     512×512, 8-bit/color RGBA (271 076 байт)
+  * icon.ico и src-tauri/gen/android/ не затрагивались.
+- Статус .deb v0.5.1:                             СОБРАН И ПОДПИСАН (см. раздел 6)
 
 ================================================================================
-6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64)
+6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64 — v0.5.1)
 ================================================================================
 Команда сборки:
-  npx tauri build --bundles deb (с подписью TAURI_SIGNING_PRIVATE_KEY)
-Время компиляции: 1m 07s (Rust release profile: 50.91s)
+  npm run tauri build -- --bundles deb (с подписью TAURI_SIGNING_PRIVATE_KEY из ~/.config/byakko-sentinel/updater.key)
+Время компиляции: 1m 08s (Rust release profile: 57.04s)
 
 Собранные артефакты:
-1. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.0_amd64.deb
-   - Размер:       6 477 748 байт (6.18 MiB), Installed-Size: 19690 KiB
-   - Пакет:        byakko-sentinel 0.5.0 (amd64)
+1. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.1_amd64.deb
+   - Размер:       6 875 184 байт (6.56 MiB), Installed-Size: 20153 KiB
+   - Пакет:        byakko-sentinel 0.5.1 (amd64)
    - Зависимости:  libwebkit2gtk-4.1-0, libgtk-3-0
-   - SHA-256:      90579a75579e131411519b9eeaafbd511ff6c10877fe08f0cd86e97e44754b36
+   - SHA-256:      030b125865724ddb470737faef2bbf2d2dcb57b5a027e39197e7c9390be0a1d2
 
-2. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.0_amd64.deb.sig
+2. /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel/src-tauri/target/release/bundle/deb/Byakko Sentinel_0.5.1_amd64.deb.sig
    - Размер:       440 байт
-   - SHA-256:      c7ac61ccc4561450007339f12dbdcc187995304f9be0561fe3446a95683d40d9
+   - SHA-256:      e8d4749f94eba3646d5fd227f9a801b80ba5c86bb1c7c87756e06751ac5d5c80
+
+Проверка содержимого пакета (dpkg -c):
+- usr/bin/byakko-sentinel                                     (20 005 760 байт)
+- usr/share/icons/hicolor/32x32/apps/byakko-sentinel.png      (2 061 байт)
+- usr/share/icons/hicolor/128x128/apps/byakko-sentinel.png    (19 242 байт)
+- usr/share/icons/hicolor/256x256@2/apps/byakko-sentinel.png  (70 674 байт)
+- usr/share/icons/hicolor/512x512/apps/byakko-sentinel.png    (271 076 байт)
 
 ================================================================================
 7. ОГРАНИЧЕНИЯ, РИСКИ И РЕКОМЕНДАЦИИ (LINUX)
@@ -296,9 +306,9 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
      latest/download/latest.json. Пока репозиторий приватный, встроенный updater без токена
      будет получать HTTP 404. Решение: открыть репозиторий либо выделить публичный repo под
      релизы.
-3. Ожидание пересборки .deb v0.5.1:
-   - Текущий собранный локально .deb соответствует v0.5.0; кодовая база v0.5.1 полностью
-     проверена на Linux и готова к подписанной сборке .deb после отмашки byakko-main.
+3. Синхронизация публикации v0.5.1:
+   - Подписанные артефакты .deb и .deb.sig для v0.5.1 с единым фирменным ярлыком собраны
+     локально и проверены (dpkg -c, SHA-256). Готовы к приёмке byakko-main и публикации в Release.
 4. Аудит Rust-зависимостей (cargo-audit):
    - npm audit пройден (0 уязвимостей), для регулярного контроля crates в Cargo.lock
      рекомендуется добавить cargo-audit в CI.

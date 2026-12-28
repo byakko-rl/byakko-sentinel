@@ -110,9 +110,29 @@
 - `src-tauri/src/engine/privileged.rs` — правки строго внутри `#[cfg(target_os = "windows")]`.
 - `.github/workflows/release.yml` — добавлен `Swatinem/rust-cache@v2` в `publish-release`.
 
-### Статус проверок (`2026-12-28`, `v0.5.1`)
+### НАРЯД #2 — Единый фирменный ярлык и полировка `v0.5.1` (`2026-12-28`, `byakko-windows`)
+1. **[x] Пересобран мультиразмерный `src-tauri/icons/icon.ico`** строго из `src-tauri/icons/master-icon.png` (`1024×1024` RGBA PNG, концепт Арктическая Лиса в щите / `Arctic Neutral`) с помощью `ffmpeg` (`scale=WxH:flags=lanczos,format=rgba`) + детерминированная упаковка в Windows ICO (PNG-encoded 32bpp RGBA):
+   - **Размер файла**: `103 032` байт
+   - **SHA-256**: `d6e157d2fa33092e329274f236f8ead372ed7467f99d7d6fb71f26e6b3d55bc8`
+   - **Слои (6/6 валидны по IHDR и заголовкам `ICONDIRENTRY`)**:
+     - `16×16` — 8-bit RGBA PNG, 32bpp (`759` байт)
+     - `32×32` — 8-bit RGBA PNG, 32bpp (`2 061` байт)
+     - `48×48` — 8-bit RGBA PNG, 32bpp (`3 941` байт)
+     - `64×64` — 8-bit RGBA PNG, 32bpp (`6 253` байт)
+     - `128×128` — 8-bit RGBA PNG, 32bpp (`19 242` байт)
+     - `256×256` — 8-bit RGBA PNG, 32bpp (`70 674` байт, `width=0, height=0` в `ICONDIRENTRY` по спецификации Windows)
+   - **`file src-tauri/icons/icon.ico`**: `MS Windows icon resource - 6 icons, 16x16 with PNG image data, 16 x 16, 8-bit/color RGBA, non-interlaced, 32 bits/pixel...`
+   - **Конфигурация сборки**: `src-tauri/tauri.conf.json` (`bundle.targets: ["deb", "nsis"]`, `bundle.icon` включает `"icons/icon.ico"`) и `tauri_build` автоматически вшивают обновлённый `icon.ico` в Windows `.exe` и установщик NSIS.
+   - **Границы ответственности**: PNG-файлы Linux, `src-tauri/gen/android/` и `docs/SYNC_BOARD.md` не затрагивались.
+2. **[x] Полировка Windows-части `v0.5.1` (без новых фич)**:
+   - Проверен 100% паритет всех `WIN_*` правил между `src-tauri/src/platform/windows/*.rs` и `src/shared/i18n/findingLocalizer.ts`: **44 / 44** (0 пропущенных, 0 лишних).
+   - Исправлен краевой случай в `parse_bitlocker_volume_json` (`src-tauri/src/platform/windows/security_config.rs`): если `ProtectionStatus` явно равен `0` (`Off`, например BitLocker приостановлен / clear key при `VolumeStatus=1 FullyEncrypted`), теперь корректно возвращается `NotProtected`, а не `Protected`. Добавлен unit-тест для приостановленного BitLocker.
+   - Уточнена строка `technical_evidence` в `WIN_SEC_BITLOCKER_ELEVATION_REQUIRED` (`Get-BitLockerVolume` / `manage-bde -status`).
+
+### Статус проверок (`2026-12-28`, `v0.5.1` после НАРЯД #2)
 - `npx tsc --noEmit && npm run build`: **PASS** (0 ошибок).
 - Паритет i18n (`en.json` / `ru.json`): **PASS** (`282 / 282`, 0 расхождений).
+- Паритет локализации `WIN_*` правил: **PASS** (`44 / 44`).
 - `cargo test`: **PASS** (**69/69** unit-тестов + **1/1** интеграционный тест).
 - `cargo clippy --all-targets -- -D warnings`: **PASS** (0 предупреждений).
 - `unsafe` в Rust: **0**.

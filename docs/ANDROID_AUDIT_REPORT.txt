@@ -6,8 +6,8 @@ BYAKKO SENTINEL — ANDROID UNIVERSAL (SMARTPHONES + ANDROID TV) HANDOFF REPORT
 GitHub Remote:     https://github.com/byakko-rl/byakko-sentinel (private)
 Текущая версия:    0.5.1 (versionCode 5001)
 Релиз на GitHub:   https://github.com/byakko-rl/byakko-sentinel/releases/tag/v0.5.1
-Артефакт релиза:   Byakko.Sentinel_0.5.1_universal.apk (~53 MiB)
-SHA-256 APK:       dcfa51aad04bd7bb30489177c72295501b0bb3bb02047c21d3732b6f4ec32ef0
+Артефакт релиза:   Byakko.Sentinel_0.5.1_universal.apk (55 390 717 байт, ~52.8 MiB)
+SHA-256 APK:       79bfbe91685dd263e2700b8071d2382211dec47fdb6e74da47381021e1bd82a8
 ABI:               arm64-v8a, armeabi-v7a, x86, x86_64
 Тестовое устр-во:  Honor X7c (Android 14)
 
@@ -25,13 +25,13 @@ Byakko Sentinel — локальное (local-first), строго read-only п�
 - Ручные отметки пользователя (self-check) сохраняются отдельно в
   findings.params_json["manualSelfCheck"] и НИКОГДА не изменяют technical_evidence.
 - 0 unsafe-блоков в Rust, 0 предупреждений Clippy (-D warnings), 100% паритет
-  ключей локализации EN/RU (268 / 268), ноль регрессий на Linux и Windows.
+  ключей локализации EN/RU (282 / 282), ноль регрессий на Linux и Windows.
 
 Статус Git на момент составления отчёта:
-- HEAD находится на коммите 24d9dbd (ветка main, тег v0.5.0).
-- ВСЕ изменения по Android и версии v0.5.1 находятся локально в рабочей
-  директории (30 изменённых файлов + новые директории/файлы), НЕ закоммичены
-  и НЕ запушены в Git! На GitHub Releases загружен только собранный APK v0.5.1.
+- Базис v0.5.1 закоммичен основным мозгом (a7af51e в origin/main).
+- Изменения по НАРЯДУ #2 (единый фирменный ярлык Arctic Neutral + TV banner +
+  пересборка APK v0.5.1) находятся локально в рабочей директории и ждут
+  сквозного ревью и коммита от Основного мозга (byakko-main).
 
 ================================================================================
 2. ЛОКАЛЬНОЕ ОКРУЖЕНИЕ СБОРКИ ANDROID И CI/CD
@@ -323,22 +323,45 @@ Rust-процесса блокируется SELinux-политикой Android 
   src/shared/ui/useSpatialNavigation.ts
 
 ================================================================================
-9. РЕЗУЛЬТАТЫ ПРОВЕРОК (VERIFICATION — v0.5.1)
+9. РЕЗУЛЬТАТЫ ПРОВЕРОК (VERIFICATION — v0.5.1, НАРЯД #2)
 ================================================================================
-- i18n parity (en.json vs ru.json):          PASS (268 / 268 ключей, 0 расхождений)
+- Единый фирменный ярлык (Arctic Neutral, из src-tauri/icons/master-icon.png):
+  * Перегенерированы все 15 PNG-ресурсов в mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}:
+    - ic_launcher.png (48, 72, 96, 144, 192 px, Lanczos RGBA)
+    - ic_launcher_round.png (48, 72, 96, 144, 192 px, круглая сглаженная маска)
+    - ic_launcher_foreground.png (108, 162, 216, 324, 432 px, safe zone ~66% центра
+      с бесшовным переходом на фон #10171B)
+  * Обновлён res/drawable/ic_launcher_background.xml -> чистый фон #10171B.
+  * Созданы res/mipmap-anydpi-v26/ic_launcher.xml и ic_launcher_round.xml
+    (adaptive-icon: @drawable/ic_launcher_background + @mipmap/ic_launcher_foreground).
+  * Добавлен android:roundIcon="@mipmap/ic_launcher_round" в AndroidManifest.xml.
+  * Удалён дефолтный res/drawable-v24/ic_launcher_foreground.xml (белый робот Android).
+  * Обновлён res/drawable/tv_banner.xml (320x180dp) под палитру Arctic Neutral
+    (#10171B фон, #172026 щит, #EBF2F4 контур щита и геометрическая лиса,
+    #49AAB0 акцент).
+- i18n parity (en.json vs ru.json):          PASS (282 / 282 ключей, 0 расхождений)
 - TypeScript (npx tsc --noEmit):             PASS (0 ошибок)
 - Vite production build:                     PASS (1615 модулей)
-- Rust unit-тесты (cargo test --lib):        PASS (65 / 65)
+- Rust unit-тесты (cargo test):              PASS (69 / 69 unit + 1 / 1 integration)
 - Rust Clippy (--all-targets -- -D warnings):PASS (0 предупреждений)
-- APK signature (apksigner verify):          PASS (v2 signature valid)
+- APK build (npx tauri android build --apk): PASS (55 390 717 байт, ~52.8 MiB)
+- APK SHA-256:                               79bfbe91685dd263e2700b8071d2382211dec47fdb6e74da47381021e1bd82a8
+- APK signature (apksigner verify):          PASS (v2 signature valid, RSA-4096,
+                                                   cert SHA-256: ed94ee56...6f9e397c)
 - APK manifest (aapt2 dump badging):         PASS (versionName='0.5.1',
-                                                   versionCode='5001', 4 ABI)
+                                                   versionCode='5001',
+                                                   minSdk=24, targetSdk=35,
+                                                   icon='res/BW.xml', banner='res/FL.xml',
+                                                   LAUNCHER + LEANBACK_LAUNCHER,
+                                                   ABI: arm64-v8a, armeabi-v7a, x86, x86_64)
 
 ================================================================================
 10. НЕЗАВЕРШЁННЫЕ ЗАДАЧИ И СЛЕДУЮЩИЕ ШАГИ (NEXT STEPS)
 ================================================================================
-1. Пользовательское тестирование последнего APK v0.5.1 (SHA-256: dcfa51aa...)
+1. Пользовательское тестирование пересобранного APK v0.5.1 (SHA-256: 79bfbe91...)
    на Honor X7c:
+   - Проверить новый фирменный ярлык Арктической Лисы (обычный, круглый и
+     адаптивный на рабочем столе) и обновлённый баннер на Android TV.
    - Проверить сохранение ручной самопроверки (`✓ Сохранено в отчёт`) и её
      корректное отображение в выгруженных HTML и JSON отчётах (RU и EN).
    - Проверить единые подписи «Потенциальное влияние» / «Рекомендуемое действие».

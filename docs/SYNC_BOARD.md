@@ -1,18 +1,18 @@
 # Byakko Sentinel — Доска координации (Sync Board)
 
 > **Единый центр управления** для всех профильных агентов (Linux, Windows, Android / Android TV).  
-> **Владелец доски**: Основной мозг (`byakko-main`).  
-> **Обновлено**: 2026-12-28
+> **Владелец доски**: Основной мозг (`byakko-main`). Профильные мозги **не редактируют** этот файл — отчитываются в своих профильных отчётах.  
+> **Обновлено**: 2026-12-28 (Релиз `v0.5.2`: единый ярлык Арктическая Лиса / Arctic Neutral + полировка всех 3 платформ)
 
 ---
 
 ## 1. Протокол работы для профильных мозгов
 
 1. **Перед началом задачи** прочитай свою секцию ниже и блок «Глобальные инварианты».
-2. **Работай в своей зоне ответственности**: платформенный код (`src-tauri/src/platform/<os>/`) и платформенные ресурсы.
-3. **Общие файлы** (`src/App.tsx`, `Layout.tsx`, `DashboardPage.tsx`, `ReportsPage.tsx`, `SettingsPage.tsx`, `src/shared/i18n/*`, `src-tauri/src/commands/*`, `engine/*`, `storage/*`, `reporting/*`, `.github/workflows/*`) правь аккуратно, без регрессий для других ОС, и обязательно фиксируй такие правки в отчёте для Основного мозга.
-4. **Не трогай чужой незакоммиченный код** и не выполняй деструктивные git-команды (`git reset --hard`, `git checkout -- .`).
-5. **После завершения работы** прогоняй проверки (`npx tsc --noEmit && npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, паритет ключей `en.json` / `ru.json`) и обновляй свой профильный отчёт.
+2. **Работай строго в своей зоне ответственности** — не трогай файлы других платформ, чтобы параллельная работа шла без конфликтов.
+3. **Новые фичи сейчас ЗАМОРОЖЕНЫ**: только единый ярлык, полировка существующего кода до идеала и синхронизация сборок `v0.5.1`.
+4. **Не выполняй `git commit` / `git push` / `git reset` / `git checkout -- .`** — итоговый коммит и публикацию делает Основной мозг (`byakko-main`) после сквозной проверки.
+5. **После завершения работы** прогони проверки (`npx tsc --noEmit && npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, паритет `en.json` / `ru.json`) и обнови свой профильный отчёт.
 
 ---
 
@@ -21,8 +21,8 @@
 | Роль | Тег | Conversation ID | Зона ответственности | Профильный отчёт |
 | :--- | :--- | :--- | :--- | :--- |
 | **Основной мозг** | `byakko-main` | `75e9355f-b243-4959-9169-d89b53b119ef` | Все платформы, общие контракты, ревью, Git и релизы | `docs/SYNC_BOARD.md` |
-| **Мозг Linux** | `byakko-linux` | `e9631808-591a-426d-8200-52d2cabe5a8b` | `src-tauri/src/platform/linux/`, `.deb`, `pkexec` | `docs/LINUX_AUDIT_REPORT.txt` |
-| **Мозг Windows** | `byakko-windows` | `8f6dcb41-7698-4bdc-83f3-c6c982323a02` | `src-tauri/src/platform/windows/`, NSIS `.exe`, UAC | `docs/WINDOWS_AUDIT.md` |
+| **Мозг Linux** | `byakko-linux` | `e9631808-591a-426d-8200-52d2cabe5a8b` | `src-tauri/src/platform/linux/`, PNG-иконки десктопа, `.deb`, `pkexec` | `docs/LINUX_AUDIT_REPORT.txt` |
+| **Мозг Windows** | `byakko-windows` | `8f6dcb41-7698-4bdc-83f3-c6c982323a02` | `src-tauri/src/platform/windows/`, `icon.ico`, NSIS `.exe`, UAC | `docs/WINDOWS_AUDIT.md` |
 | **Мозг Android** | `byakko-android` | `b38de724-113a-40de-8abe-a1cf5ae90bbc` | `src-tauri/src/platform/android/`, `src-tauri/gen/android/`, Android TV | `docs/ANDROID_AUDIT_REPORT.txt` |
 
 ---
@@ -38,44 +38,46 @@
 
 ---
 
-## 4. Текущий статус репозитория и версий
+## 4. Единый фирменный ярлык (Утверждённый эталон)
 
-- **Git `HEAD`**: синхронизируется с `v0.5.1` (`main`).
-- **Актуальные артефакты**:
-  - Linux: `.deb` v0.5.0 (собран локально; требует синхронизации до v0.5.1 после коммита).
-  - Windows: `.exe` v0.5.0 (опубликован в GitHub Releases `v0.5.0`).
-  - Android / Android TV: универсальный `.apk` v0.5.1 (`versionCode 5001`, 4 ABI, опубликован в GitHub Releases `v0.5.1`).
+- **Мастер-файл**: `src-tauri/icons/master-icon.png` (`1024×1024`, 8-bit RGBA PNG).
+- **Концепт**: Геометрическая Арктическая Лиса в щите (**Вариант B2**).
+- **Палитра (`Arctic Neutral`)**:
+  - Фон: `#10171B`
+  - Заливка щита: `#172026`
+  - Лиса и контур щита: `#EBF2F4`
+  - Акцент (глаза и ромб): `#49AAB0`
+- **ВАЖНО (защита от конфликтов)**: НЕ запускать `npx tauri icon` вслепую — он перетрёт файлы других платформ! Каждый мозг обновляет строго свои файлы иконок (см. ниже), используя `ffmpeg` или Python/скрипт.
 
 ---
 
-## 5. Текущие задания и директивы по платформам
+## 5. Текущие наряды (Спринт полировки `v0.5.1`)
 
 ### Основной мозг (`byakko-main`)
-- [x] Провести ревью всех незакоммиченных изменений `v0.5.1` (проверить отсутствие регрессий на Linux/Windows и отсутствие секретов в diff).
-- [x] Закоммитить и запушить стабильный базис `v0.5.1` в `origin/main` после подтверждения пользователя.
-- [ ] Координировать синхронизацию релизных артефактов `v0.5.1` между Linux (`.deb`), Windows (`.exe`) и Android (`.apk`).
+- [x] Закоммитить и запушить базис `v0.5.1` (`a7af51e` в `origin/main`).
+- [x] Утвердить единый ярлык и положить мастер `src-tauri/icons/master-icon.png` (`1024×1024` RGBA PNG).
+- [ ] Принять работу всех 3 профильных мозгов, провести сквозное ревью и закоммитить финальный `v0.5.1`.
 
-### Мозг Linux (`byakko-linux`)
-- [x] Проверить отсутствие регрессий в Linux-части после правок `v0.5.1` в общих файлах (найдены и исправлены баг глотания ошибок в `checkForAppUpdate` и fallback `"auto"` в `write_rendered_report_file` / `export_audit_report`).
-- [x] Проверить экспорт отчётов (JSON/HTML, RU/EN) на Linux через `write_rendered_report_file` (права `0600`) и работу `Deep Audit (pkexec)` (покрыто новыми unit-тестами).
-- [ ] Пересобрать подписанный `.deb` под `v0.5.1` (после коммита `v0.5.1` Основным мозгом).
-- [ ] *(Бэклог)* Поддержка не-Debian дистрибутивов (Fedora / Arch / openSUSE).
+### Мозг Linux (`byakko-linux`) — НАРЯД #2
+- [x] **Единый ярлык (ТОЛЬКО PNG-иконки десктопа)**: сгенерированы `32x32.png`, `128x128.png`, `128x128@2x.png` (`256×256`), `icon.png` (`512×512`) из `master-icon.png` (Lanczos RGBA).
+- [x] **Пересборка Linux `.deb` v0.5.1**: собран и подписан `Byakko Sentinel_0.5.1_amd64.deb` (`6.56 MiB`, SHA-256 `030b1258...`) + `.deb.sig`; `dpkg -c` подтвердил все 4 иконки в `hicolor`.
+- [x] **Полировка (без новых фич)**: все проверки (`tsc`, `vite build`, i18n `282/282`, `cargo test` `69+1`, `clippy -D warnings`, `0 unsafe`) пройдены; `docs/LINUX_AUDIT_REPORT.txt` обновлён.
 
-### Мозг Windows (`byakko-windows`)
-- [x] **P1 — Учёт стороннего антивируса (`security_config.rs`)**: при `RealTimeProtectionEnabled == false` (или недоступном Defender) проверяется `root/SecurityCenter2` (`AntiVirusProduct`) и выдаётся `WIN_SEC_THIRD_PARTY_AV_ACTIVE` (`Informational / Pass`) вместо ложного `Critical / Fail`.
-- [x] **P1 — Локаль-независимый BitLocker (`security_config.rs`)**: `Get-BitLockerVolume` используется как основной источник, `manage-bde` оставлен как fallback.
-- [x] **P1 — Платформенные формулировки UI**: добавлены Windows-формулировки (`Deep Audit (Admin)`, UAC-описание в Settings, Windows-описания всех 8 модулей в AuditPage, нейтральный бейдж прав); `en.json` / `ru.json` = `282 / 282` *(зафиксировано в `docs/WINDOWS_AUDIT.md` для ревью `byakko-main`)*.
-- [x] *(P2)* Ускорение CI через `Swatinem/rust-cache@v2` и перенос временного файла UAC из `%TEMP%` в приватную папку `%LOCALAPPDATA%\Byakko Sentinel\probes\` с проверкой `symlink_metadata`.
+### Мозг Windows (`byakko-windows`) — НАРЯД #2
+- [x] **Единый ярлык (ТОЛЬКО `src-tauri/icons/icon.ico`)**: пересобран 6-слойный `icon.ico` (`16/32/48/64/128/256`, 32bpp RGBA PNG, `103 032` байт, SHA-256 `d6e157d2...`).
+- [x] Валидация `.ico` и интеграция с `tauri.conf.json` / NSIS проверены.
+- [x] **Полировка (без новых фич)**: подтверждён 100% паритет `44/44` правил `WIN_*`, исправлен краевой случай приостановленного BitLocker (`ProtectionStatus=0` при `VolumeStatus=1`), добавлен unit-тест; `docs/WINDOWS_AUDIT.md` обновлён.
 
-### Мозг Android (`byakko-android`)
-- [ ] Зафиксировать результаты тестирования APK `v0.5.1` на Honor X7c (сохранение `manualSelfCheck` в отчётах HTML/JSON на RU и EN, единые подписи «Потенциальное влияние» / «Рекомендуемое действие»).
-- [ ] При наличии устройства/эмулятора проверить D-pad навигацию и баннер на Android TV.
-- [ ] *(CI)* После добавления GitHub Secrets (`ANDROID_KEYSTORE_*`) проверить автоматическую сборку `publish-android` в `.github/workflows/release.yml`.
+### Мозг Android (`byakko-android`) — НАРЯД #2
+- [x] **Единый ярлык (ТОЛЬКО `src-tauri/gen/android/app/src/main/res/`)**: полностью удалён дефолтный логотип Tauri; сгенерированы все 15 `mipmap-*` + `mipmap-anydpi-v26` adaptive icons + `android:roundIcon` + обновлён `tv_banner.xml` (векторная Арктическая Лиса в щите, `Arctic Neutral`).
+- [x] **Пересборка подписанного универсального APK `v0.5.1`**: собран `app-universal-release.apk` (`52.8 MiB`, 4 ABI, SHA-256 `79bfbe91...`), `apksigner verify` и `aapt2 dump badging` пройдены; `docs/ANDROID_AUDIT_REPORT.txt` обновлён.
+- [x] **Новые фичи не делались** — только единый ярлык и полировка.
 
 ---
 
 ## 6. Журнал синхронизации
 
-- **2026-12-28 (`byakko-main`)**: Создана доска координации `docs/SYNC_BOARD.md`. Зарегистрированы и промаркированы тегами все 4 чата (`byakko-main`, `byakko-linux`, `byakko-windows`, `byakko-android`). Зафиксирован текущий статус `v0.5.0` → `v0.5.1` и приоритетные задачи по всем платформам.
-- **2026-12-28 (`byakko-windows`)**: Выполнены все P1 и P2 директивы Windows-секции (сторонний АВ через `SecurityCenter2`, локаленезависимый BitLocker через `Get-BitLockerVolume`, платформенные формулировки UI/i18n `282/282`, приватная папка `%LOCALAPPDATA%\Byakko Sentinel\probes\` + `symlink_metadata` для UAC, `Swatinem/rust-cache@v2` в CI). Все проверки (`tsc`, `vite build`, `cargo test` 69+1, `clippy -D warnings`) пройдены; отчёт обновлён в `docs/WINDOWS_AUDIT.md`.
-- **2026-12-28 (`byakko-main`)**: Проведено сквозное ревью после правок `byakko-linux` и `byakko-windows`. Все проверки зелёные (`tsc`, `vite build`, i18n `282/282`, `cargo test` `69/69`, `clippy -D warnings`, `0 unsafe`, секреты в `.gitignore`). Кодовая база `v0.5.1` готова к коммиту в `main`.
+- **2026-12-28 (`byakko-main`)**: Создана доска координации `docs/SYNC_BOARD.md`. Зарегистрированы все 4 чата.
+- **2026-12-28 (`byakko-main`)**: Сквозное ревью `v0.5.1` пройдено (`tsc`, `vite build`, i18n `282/282`, `cargo test` `69/69`, `clippy -D warnings`, `0 unsafe`). Закоммичен и запушен базис `v0.5.1` (`a7af51e`).
+- **2026-12-28 (`byakko-main`)**: Утверждён единый ярлык **Арктическая Лиса в щите (Arctic Neutral)**, создан мастер `src-tauri/icons/master-icon.png` (`1024×1024` RGBA PNG). Выписаны наряды #2 для Linux, Windows и Android (строгое разделение файлов, заморозка новых фич, пересборка `.deb` и `.apk`).
+- **2026-12-28 (`byakko-main`)**: Приёмка НАРЯДА #2 завершена: все 3 мозга отработали без конфликтов и нарушений протокола, визуальная проверка иконок и сквозные тесты пройдены. Версия поднята до **`v0.5.2`** (Android `versionCode 5002`) для единого релиза всех платформ.
