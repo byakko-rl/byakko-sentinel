@@ -60,7 +60,7 @@ pub fn detect_basic_system_info() -> SystemInfo {
     {
         let os_family = env::consts::OS.to_string();
         let architecture = env::consts::ARCH.to_string();
-        let (os_name, os_version, is_ubuntu_or_debian) = parse_linux_os_release();
+        let (os_name, os_version, supported_for_audit) = parse_linux_os_release();
         let kernel_version = fs::read_to_string("/proc/sys/kernel/osrelease")
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| "unknown".to_string());
@@ -84,7 +84,7 @@ pub fn detect_basic_system_info() -> SystemInfo {
             hostname,
             current_user,
             is_privileged,
-            supported_for_audit: is_ubuntu_or_debian,
+            supported_for_audit,
         }
     }
 
@@ -158,13 +158,56 @@ pub(crate) fn parse_os_release_str(content: &str) -> (String, String, bool) {
         .or(name)
         .unwrap_or_else(|| "Linux".to_string());
     let os_version = version_id.unwrap_or_else(|| "unknown".to_string());
-    let supported = matches!(id.as_deref(), Some("ubuntu" | "debian"))
+    let supported = id
+        .as_deref()
+        .map(is_supported_linux_distro_token)
+        .unwrap_or(false)
         || id_like
             .as_deref()
-            .map(|s| s.split_whitespace().any(|tok| tok == "ubuntu" || tok == "debian"))
+            .map(|s| s.split_whitespace().any(is_supported_linux_distro_token))
             .unwrap_or(false);
 
     (os_name, os_version, supported)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_supported_linux_distro_token(tok: &str) -> bool {
+    matches!(
+        tok,
+        // Debian / Ubuntu family
+        "ubuntu"
+            | "debian"
+            | "linuxmint"
+            | "pop"
+            | "elementary"
+            | "zorin"
+            | "kali"
+            | "raspbian"
+            // Fedora / RHEL family
+            | "fedora"
+            | "rhel"
+            | "rocky"
+            | "almalinux"
+            | "centos"
+            | "ol"
+            | "nobara"
+            | "bazzite"
+            | "scientific"
+            | "eurolinux"
+            // Arch family
+            | "arch"
+            | "archlinux"
+            | "manjaro"
+            | "endeavouros"
+            | "cachyos"
+            | "garuda"
+            | "artix"
+            | "steamos"
+            // openSUSE / SLES family
+            | "opensuse"
+            | "suse"
+            | "sles"
+    ) || tok.starts_with("opensuse-")
 }
 
 #[cfg(target_os = "linux")]
@@ -204,15 +247,113 @@ ID_LIKE=debian
     }
 
     #[test]
-    fn marks_non_debian_linux_as_not_yet_supported_for_mvp() {
-        let sample = r#"
+    fn supports_fedora_and_rhel_derivatives() {
+        let fedora = r#"
 PRETTY_NAME="Fedora Linux 42"
 ID=fedora
 VERSION_ID=42
 "#;
-        let (name, version, supported) = parse_os_release_str(sample);
+        let (name, version, supported) = parse_os_release_str(fedora);
         assert_eq!(name, "Fedora Linux 42");
         assert_eq!(version, "42");
+        assert!(supported);
+
+        let rocky = r#"
+PRETTY_NAME="Rocky Linux 9.5 (Blue Onyx)"
+ID="rocky"
+ID_LIKE="rhel centos fedora"
+VERSION_ID="9.5"
+"#;
+        let (r_name, r_ver, r_sup) = parse_os_release_str(rocky);
+        assert_eq!(r_name, "Rocky Linux 9.5 (Blue Onyx)");
+        assert_eq!(r_ver, "9.5");
+        assert!(r_sup);
+
+        let alma = r#"
+PRETTY_NAME="AlmaLinux 9.4 (Seafoam Ocelot)"
+ID="almalinux"
+ID_LIKE="rhel centos fedora"
+VERSION_ID="9.4"
+"#;
+        assert!(parse_os_release_str(alma).2);
+    }
+
+    #[test]
+    fn supports_arch_and_derivatives() {
+        let arch = r#"
+NAME="Arch Linux"
+PRETTY_NAME="Arch Linux"
+ID=arch
+BUILD_ID=rolling
+"#;
+        let (name, version, supported) = parse_os_release_str(arch);
+        assert_eq!(name, "Arch Linux");
+        assert_eq!(version, "unknown");
+        assert!(supported);
+
+        let cachy = r#"
+PRETTY_NAME="CachyOS Linux"
+ID=cachyos
+ID_LIKE=arch
+"#;
+        assert!(parse_os_release_str(cachy).2);
+
+        let manjaro = r#"
+PRETTY_NAME="Manjaro Linux"
+ID=manjaro
+ID_LIKE=arch
+"#;
+        assert!(parse_os_release_str(manjaro).2);
+
+        let endeavour = r#"
+PRETTY_NAME="EndeavourOS"
+ID=endeavouros
+ID_LIKE=arch
+"#;
+        assert!(parse_os_release_str(endeavour).2);
+    }
+
+    #[test]
+    fn supports_opensuse_and_sles() {
+        let tumbleweed = r#"
+NAME="openSUSE Tumbleweed"
+PRETTY_NAME="openSUSE Tumbleweed"
+ID="opensuse-tumbleweed"
+ID_LIKE="opensuse suse"
+VERSION_ID="20261220"
+"#;
+        let (name, version, supported) = parse_os_release_str(tumbleweed);
+        assert_eq!(name, "openSUSE Tumbleweed");
+        assert_eq!(version, "20261220");
+        assert!(supported);
+
+        let leap = r#"
+PRETTY_NAME="openSUSE Leap 15.6"
+ID="opensuse-leap"
+ID_LIKE="suse opensuse"
+VERSION_ID="15.6"
+"#;
+        assert!(parse_os_release_str(leap).2);
+
+        let sles = r#"
+PRETTY_NAME="SUSE Linux Enterprise Server 15 SP6"
+ID="sles"
+VERSION_ID="15.6"
+"#;
+        assert!(parse_os_release_str(sles).2);
+    }
+
+    #[test]
+    fn marks_unknown_distro_family_as_unsupported() {
+        let alpine = r#"
+NAME="Alpine Linux"
+ID=alpine
+VERSION_ID=3.21.0
+PRETTY_NAME="Alpine Linux v3.21"
+"#;
+        let (name, version, supported) = parse_os_release_str(alpine);
+        assert_eq!(name, "Alpine Linux v3.21");
+        assert_eq!(version, "3.21.0");
         assert!(!supported);
     }
 }

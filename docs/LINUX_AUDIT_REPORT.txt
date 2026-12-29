@@ -1,11 +1,11 @@
 ================================================================================
 BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛЬКО LINUX)
 ================================================================================
-Дата аудита:       2026-12-29 (НАРЯД #4 выполнен — глобальный перехват ошибок UI + блок логов в Настройках)
-Версия проекта:    0.5.2 -> 0.5.3 (в рабочем дереве; Linux amd64 / Ubuntu & Debian-based)
+Дата аудита:       2026-12-29 (НАРЯД #7 выполнен — v0.6.0 Волна 1: поддержка Fedora/RHEL, Arch и openSUSE)
+Версия проекта:    0.5.4 -> 0.6.0 (Волна 1 в рабочем дереве; Linux amd64: Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
 Репозиторий:       /home/byakkowf/.gemini/antigravity/scratch/byakko-sentinel
-Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (private)
-Текущий коммит:    29dd875 (main) + изменения НАРЯДА #4 (диагностические логи UI/Settings)
+Удалённый repo:    https://github.com/byakko-rl/byakko-sentinel (public, GNU GPLv3)
+Текущий статус:    НАРЯД #7 (Волна 1 v0.6.0) выполнен и проверен без коммита
 Принцип работы:    Local-first, строго read-only аудит, без телеметрии и автоизменений ОС
 
 ================================================================================
@@ -348,6 +348,72 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
   ru.json, gen/android/, docs/SYNC_BOARD.md): НЕ ТРОНУТЫ.
 
 ================================================================================
+5.6. НАРЯД #7 (2026-12-29) — v0.6.0 Волна 1: Поддержка Fedora/RHEL, Arch и openSUSE
+================================================================================
+Агент: byakko-linux (строго в списке разрешённых файлов docs/SYNC_BOARD.md)
+
+Изменённые файлы (0% пересечений с byakko-windows и byakko-android):
+1. src-tauri/src/platform/mod.rs:
+   - Расширена функция parse_os_release_str() (проверка ID и ID_LIKE) через
+     is_supported_linux_distro_token(): supported_for_audit = true выставляется для
+     семейств Debian/Ubuntu, Fedora/RHEL/Rocky/Alma/CentOS/Oracle/Nobara/Bazzite,
+     Arch/Manjaro/EndeavourOS/CachyOS/Garuda/Artix/SteamOS и openSUSE/SLES.
+   - Обновлены и добавлены unit-тесты для Ubuntu, Fedora 42, Rocky/Alma, Arch/CachyOS/
+     Manjaro/EndeavourOS, openSUSE Tumbleweed/Leap/SLES и неподдерживаемого Alpine.
+2. src-tauri/src/platform/linux/updates.rs:
+   - Добавлена автодетекция менеджера пакетов (APT -> DNF -> Arch -> Zypper) с полным
+     сохранением прежней логики для Ubuntu/Debian.
+   - Fedora/RHEL (DNF): строго read-only `dnf check-update --quiet --cacheonly`
+     (exit 0 = актуально, exit 100 = есть обновления) + read-only `dnf updateinfo list
+     --security --quiet --cacheonly` + проверка таймеров `dnf-automatic.timer`,
+     `dnf-automatic-install.timer`, `dnf5-automatic.timer` и `/etc/dnf/automatic.conf`.
+   - Arch Linux: приоритет `checkupdates` (exit 0 / exit 2, read-only без sudo) с
+     fallback на локальный `pacman -Qu` и честной оговоркой, что база `/var/lib/pacman/sync`
+     не синхронизируется (`localDbOnly: true`).
+   - openSUSE/SLES: строго read-only `zypper --non-interactive --no-refresh list-updates`
+     и `zypper --non-interactive --no-refresh list-patches --category security`.
+   - Новые парсеры покрыты unit-тестами (DNF, Arch, Zypper).
+3. src-tauri/src/platform/linux/firewall.rs:
+   - Добавлена полноценная read-only проверка `firewalld` (`firewall-cmd --state`,
+     `--get-default-zone`, `--list-services`, `systemctl is-enabled/is-active firewalld`).
+   - Новые правила: `FIREWALL_FIREWALLD_ACTIVE` (Pass), `FIREWALL_FIREWALLD_TRUSTED_ZONE`
+     (High/Fail при зоне `trusted`), `FIREWALL_FIREWALLD_DISABLED` (High/Fail с сохранением
+     VPN-предупреждений и детектирования VPN-интерфейсов).
+   - Добавлен unit-тест `parses_firewalld_state_and_services`.
+4. src-tauri/src/platform/linux/security_config.rs:
+   - Добавлена read-only проверка SELinux (`getenforce`, `/sys/fs/selinux/enforce`,
+     `sestatus`, `/sys/kernel/security/lsm`) наравне с AppArmor:
+     * `SEC_SELINUX_ENFORCING` (Informational/Pass),
+     * `SEC_SELINUX_PERMISSIVE` (Medium/Warn),
+     * `SEC_SELINUX_DISABLED` (High/Fail, если AppArmor не активен).
+   - На системах с активным SELinux не выдаётся ложный `SEC_APPARMOR_DISABLED`.
+   - Добавлен unit-тест `parses_selinux_getenforce_enforce_file_and_sestatus`.
+5. src-tauri/src/platform/linux/applications.rs:
+   - На RPM/Arch/openSUSE больше не выполняется ложная проверка `/etc/apt` при его отсутствии.
+   - Добавлена инвентаризация `/etc/yum.repos.d/*.repo` и `/etc/zypp/repos.d/*.repo`
+     (`APPS_RPM_GPGCHECK_DISABLED` при `gpgcheck=0`, `APPS_RPM_INSECURE_HTTP_REPO` при
+     стороннем `http://`, `APPS_RPM_REPOS_OK`, `APPS_RPM_THIRD_PARTY_REPOS`).
+   - Добавлена инвентаризация `/etc/pacman.conf` (`APPS_PACMAN_SIGLEVEL_NEVER` при
+     `SigLevel = Never`/`PackageNever`, `APPS_PACMAN_INSECURE_HTTP_REPO`, `APPS_PACMAN_REPOS_OK`).
+   - Сохранена работа Snap и Flatpak на всех дистрибутивах.
+   - Добавлены unit-тесты `parses_rpm_and_zypper_repo_files` и `parses_pacman_conf_siglevel_and_repos`.
+6. src/shared/i18n/findingLocalizerLinuxV6.ts:
+   - Добавлены RU-переводы для всех 23 новых Linux-правил v0.6.0 (DNF, Arch, Zypper,
+     firewalld + VPN-предупреждения, SELinux, RPM/Zypper/Pacman репозитории).
+
+Результаты проверок после НАРЯДА #7 (2026-12-29):
+- TypeScript (npx tsc --noEmit):                  PASS (0 ошибок)
+- Frontend build (vite build):                    PASS (1619 модулей, 3.89s; CSS 38.33 kB, JS 560.27 kB / 147.57 kB gzip)
+- Локализация (en.json vs ru.json):               PASS (299 / 299 ключей, 0 расхождений; файлы не правились)
+- Rust Unit-тесты (cargo test --lib):             PASS (98 / 98, 0 failed)
+- Интеграционный тест на живом Ubuntu-хосте:      PASS (1 / 1, 4.04s)
+- Rust Clippy (--all-targets -- -D warnings):     PASS (0 предупреждений)
+- Блоки unsafe в Rust:                            0
+- Запрещённые файлы (command_runner.rs, findingLocalizer.ts, platform/windows/*,
+  platform/android/*, en.json, ru.json, docs/SYNC_BOARD.md): НЕ ТРОНУТЫ.
+- git commit / git push: НЕ выполнялись (ожидает приёмки byakko-main).
+
+================================================================================
 6. РЕЗУЛЬТАТЫ РЕЛИЗНОЙ КОМПИЛЯЦИИ (ТОЛЬКО LINUX AMD64 — v0.5.1)
 ================================================================================
 Команда сборки:
@@ -376,10 +442,11 @@ BYAKKO SENTINEL — ПОЛНЫЙ АУДИТ РЕАЛИЗОВАННОГО (ТОЛ
 7. ОГРАНИЧЕНИЯ, РИСКИ И РЕКОМЕНДАЦИИ (LINUX)
 ================================================================================
 1. Поддержка дистрибутивов:
-   - Текущая Linux-реализация ориентирована на Ubuntu / Debian (apt, dpkg, ufw, apparmor).
-   - На дистрибутивах без Debian-базы (Fedora, Arch, openSUSE) платформа честно помечается
-     как ещё не поддерживаемая для полного цикла проверок. Расширение на rpm/pacman/dnf —
-     следующий этап дорожной карты.
+   - В рамках v0.6.0 (Волна 1, НАРЯД #7) Linux-движок расширен с Ubuntu/Debian на
+     семейства Fedora/RHEL/Rocky/Alma/CentOS (dnf, firewalld, SELinux, yum.repos.d),
+     Arch/Manjaro/EndeavourOS/CachyOS (checkupdates/pacman, pacman.conf) и
+     openSUSE/SLES (zypper --no-refresh, firewalld, zypp/repos.d).
+   - Прочие семейства (например, Alpine/Gentoo) честно помечаются `supported_for_audit = false`.
 2. Автообновление и приватный репозиторий:
    - Endpoint в tauri.conf.json указывает на github.com/byakko-rl/byakko-sentinel/releases/
      latest/download/latest.json. Пока репозиторий приватный, встроенный updater без токена

@@ -3,10 +3,11 @@ use crate::engine::privileged::{
     build_privileged_audit_plan, run_combined_privileged_audit, PrivilegedAuditPlan,
 };
 use crate::engine::runner::AuditRunner;
+use crate::engine::scoring::{apply_accepted_risks, calculate_score_with_profile};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AppInfo, AppPreferences, AuditRun, AuditSummary, ModuleId, ReportExportRecord, ReportFormat,
-    StorageStats,
+    AcceptedRisk, AppInfo, AppPreferences, AuditRun, AuditSummary, ModuleId, ReportExportRecord,
+    ReportFormat, StorageStats,
 };
 use crate::platform::{default_platform_provider, detect_basic_system_info};
 use crate::reporting::diff::{compare_audit_runs, AuditComparison};
@@ -73,12 +74,17 @@ pub async fn run_security_audit(
         }
     }
 
-    let audit = tauri::async_runtime::spawn_blocking(move || {
+    let mut audit = tauri::async_runtime::spawn_blocking(move || {
         let runner = AuditRunner::new(default_platform_provider());
         runner.run_audit(modules.as_deref())
     })
     .await
     .map_err(|e| AppError::Internal(format!("Audit worker task failed: {e}")))?;
+
+    let prefs = db.get_preferences().unwrap_or_default();
+    let accepted = db.list_accepted_risks().unwrap_or_default();
+    apply_accepted_risks(&mut audit.modules, &accepted);
+    audit.score = calculate_score_with_profile(&audit.modules, &prefs.audit_profile);
 
     db.save_audit_run(&audit)?;
     Ok(audit)
@@ -94,11 +100,16 @@ pub async fn run_privileged_audit(
     modules: Vec<ModuleId>,
     db: State<'_, Database>,
 ) -> AppResult<AuditRun> {
-    let audit = tauri::async_runtime::spawn_blocking(move || {
+    let mut audit = tauri::async_runtime::spawn_blocking(move || {
         run_combined_privileged_audit(&modules)
     })
     .await
     .map_err(|e| AppError::Internal(format!("Privileged audit worker failed: {e}")))??;
+
+    let prefs = db.get_preferences().unwrap_or_default();
+    let accepted = db.list_accepted_risks().unwrap_or_default();
+    apply_accepted_risks(&mut audit.modules, &accepted);
+    audit.score = calculate_score_with_profile(&audit.modules, &prefs.audit_profile);
 
     db.save_audit_run(&audit)?;
     Ok(audit)
@@ -301,4 +312,58 @@ pub fn export_diagnostics_log(
 #[tauri::command]
 pub fn clear_diagnostics_log() -> AppResult<()> {
     crate::diagnostics::clear_diagnostics_log()
+}
+
+#[tauri::command]
+pub fn list_accepted_risks(db: State<'_, Database>) -> AppResult<Vec<AcceptedRisk>> {
+    db.list_accepted_risks()
+}
+
+#[tauri::command]
+pub fn accept_finding_risk(
+    audit_id: Option<String>,
+    rule_id: String,
+    component: String,
+    reason: String,
+    db: State<'_, Database>,
+) -> AppResult<Option<AuditRun>> {
+    db.upsert_accepted_risk(&rule_id, &component, &reason)?;
+    let prefs = db.get_preferences().unwrap_or_default();
+    let accepted = db.list_accepted_risks()?;
+    if let Some(aid) = audit_id.filter(|s| !s.trim().is_empty()) {
+        db.recalculate_audit_with_context(&aid, &prefs.audit_profile, &accepted)
+    } else if let Some(latest) = db.get_latest_audit_run()? {
+        db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn revoke_finding_risk(
+    audit_id: Option<String>,
+    rule_id: String,
+    component: String,
+    db: State<'_, Database>,
+) -> AppResult<Option<AuditRun>> {
+    db.remove_accepted_risk(&rule_id, &component)?;
+    let prefs = db.get_preferences().unwrap_or_default();
+    let accepted = db.list_accepted_risks()?;
+    if let Some(aid) = audit_id.filter(|s| !s.trim().is_empty()) {
+        db.recalculate_audit_with_context(&aid, &prefs.audit_profile, &accepted)
+    } else if let Some(latest) = db.get_latest_audit_run()? {
+        db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub fn recalculate_latest_audit(db: State<'_, Database>) -> AppResult<Option<AuditRun>> {
+    let Some(latest) = db.get_latest_audit_run()? else {
+        return Ok(None);
+    };
+    let prefs = db.get_preferences().unwrap_or_default();
+    let accepted = db.list_accepted_risks()?;
+    db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
 }

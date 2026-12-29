@@ -62,6 +62,10 @@ pub fn run() {
             commands::get_diagnostics_log,
             commands::export_diagnostics_log,
             commands::clear_diagnostics_log,
+            commands::list_accepted_risks,
+            commands::accept_finding_risk,
+            commands::revoke_finding_risk,
+            commands::recalculate_latest_audit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Byakko Sentinel");

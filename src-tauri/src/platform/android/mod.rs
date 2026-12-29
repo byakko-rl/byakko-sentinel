@@ -22,6 +22,14 @@ pub fn set_app_files_dir(dir: PathBuf) {
     let _ = APP_FILES_DIR.set(dir);
 }
 
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AndroidInstalledAppSource {
+    pub package_name: String,
+    #[serde(default)]
+    pub installer: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
@@ -86,6 +94,16 @@ pub(crate) struct AndroidNativeTelemetry {
     pub user_apps_count: Option<usize>,
     #[serde(default)]
     pub user_apps_sample: Vec<String>,
+    #[serde(default)]
+    pub sideload_checked: Option<bool>,
+    #[serde(default)]
+    pub user_app_installers: Vec<AndroidInstalledAppSource>,
+    #[serde(default)]
+    pub sideloaded_packages: Vec<AndroidInstalledAppSource>,
+    #[serde(default)]
+    pub device_admins_checked: Option<bool>,
+    #[serde(default)]
+    pub device_admins: Vec<String>,
 }
 
 /// Reads the live JSON telemetry snapshot written by `AndroidAuditBridge.kt` inside the app's dataDir

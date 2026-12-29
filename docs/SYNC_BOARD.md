@@ -2,7 +2,7 @@
 
 > **Единый центр управления** для всех профильных агентов (Linux, Windows, Android / Android TV).  
 > **Владелец доски**: Основной мозг (`byakko-main`). Профильные мозги **не редактируют** этот файл — отчитываются в своих профильных отчётах.  
-> **Обновлено**: 2026-12-29 (НАРЯД #6 — Проверка обновлений на Android / Android TV по Варианту А)
+> **Обновлено**: 2026-12-29 (Релиз **`v0.6.0`** — Профили аудита + «Принять риск» + Fedora/Arch/openSUSE + Windows HVCI/TPM/Tasks/SMBv1 + Android Private DNS/Sideload/Device Admin)
 
 ---
 
@@ -46,7 +46,78 @@
 
 ---
 
-## 5. НАРЯД #6 — Проверка обновлений на Android / Android TV (Вариант А)
+## 5. НАРЯД #7 — `v0.6.0` Волна 1: Параллельный апгрейд движков всех 3 ОС
+
+> **План `v0.6.0`:**
+> - **Волна 1 (сейчас, НАРЯД #7):** параллельный глубокий апгрейд проверок Linux, Windows и Android / Android TV с **0% пересечений файлов**.
+> - **Волна 2 (после приёмки Волны 1):** «Принять риск» (исключения с причиной в SQLite) + Профили аудита (*Домашний*, *Публичный Wi-Fi*, *Разработчик / Сервер*).
+> - **Готовые общие контракты (созданы `byakko-main`):**
+>   - `src-tauri/src/engine/command_runner.rs`: добавлены read-only бинарники `Dnf`, `Pacman`, `Checkupdates`, `Zypper`, `Getenforce`, `Sestatus`, `Rpm` (плюс уже есть `FirewallCmd`, `WinSchtasks`, `WinPowerShell`, `WinReg`).
+>   - `src/shared/i18n/findingLocalizer.ts`: подключены 3 изолированных файла переводов новых правил `v0.6.0`: `findingLocalizerLinuxV6.ts`, `findingLocalizerWindowsV6.ts`, `findingLocalizerAndroidV6.ts` — сам `findingLocalizer.ts` трогать НЕ нужно!
+
+---
+
+### Мозг Linux (`byakko-linux`) — НАРЯД #7: Поддержка Fedora / RHEL, Arch Linux и openSUSE
+**Разрешённые файлы (строго без пересечений)**:
+- `src-tauri/src/platform/mod.rs` *(только Linux `parse_linux_os_release` и unit-тесты для Fedora/Arch/openSUSE)*
+- `src-tauri/src/platform/linux/*.rs`
+- `src/shared/i18n/findingLocalizerLinuxV6.ts`
+- `docs/LINUX_AUDIT_REPORT.txt`
+*(НЕ трогать `command_runner.rs`, `findingLocalizer.ts`, `platform/windows/`, `platform/android/`, `en.json`/`ru.json`, `docs/SYNC_BOARD.md`, НЕ делать `git commit`!)*
+
+**Что сделать**:
+- [ ] **1. Распознавание дистрибутивов (`platform/mod.rs`)**: расширить `parse_linux_os_release()` так, чтобы `supported_for_audit = true` выставлялось для семейств **Debian/Ubuntu**, **Fedora/RHEL/Rocky/Alma/CentOS**, **Arch/Manjaro/EndeavourOS/CachyOS** и **openSUSE/SLES** (проверять и `ID`, и `ID_LIKE`). Обновить/добавить unit-тесты.
+- [ ] **2. Обновления (`platform/linux/updates.rs`)**: помимо APT (`apt-check`/`apt-get -s`), добавить честную read-only поддержку:
+  - **Fedora/RHEL**: `dnf check-update --quiet` (exit code `100` = есть обновления, `0` = актуально; без мутации кэша) + `dnf-automatic` статус.
+  - **Arch**: `checkupdates` (если установлен, read-only без `sudo`) или `pacman -Qu` (с честным пояснением, если база не синхронизирована).
+  - **openSUSE**: `zypper --non-interactive --no-refresh list-updates` (строго `--no-refresh`, read-only!).
+- [ ] **3. Брандмауэр (`platform/linux/firewall.rs`)**: полноценная read-only проверка **`firewalld`** (`firewall-cmd --state`, `--get-default-zone`, `--list-services` или статус `systemctl is-active firewalld`) с сохранением VPN-предупреждений.
+- [ ] **4. Безопасность системы (`platform/linux/security_config.rs`)**: добавить проверку **SELinux** (`getenforce` / `/sys/fs/selinux/enforce` + `sestatus`) наравне с AppArmor: `Enforcing` = Pass, `Permissive` = Warn/Medium, `Disabled` = Fail/High (если AppArmor не активен).
+- [ ] **5. Приложения (`platform/linux/applications.rs`)**: на RPM/Arch/openSUSE не выдавать ошибку отсутствия `/etc/apt`, а корректно инвентаризировать репозитории (`/etc/yum.repos.d/*.repo` — проверять `gpgcheck=0` и `http://`, или `/etc/pacman.conf` — `SigLevel = Never`), плюс уже работающие Snap/Flatpak.
+- [ ] **6. Локализация + проверки**: добавить RU-переводы всех новых `ruleId` в `src/shared/i18n/findingLocalizerLinuxV6.ts`, покрыть новые парсеры unit-тестами, прогнать `npx tsc --noEmit && npm run build`, `cargo test --lib`, `cargo clippy --all-targets -- -D warnings`, обновить `docs/LINUX_AUDIT_REPORT.txt`.
+
+---
+
+### Мозг Windows (`byakko-windows`) — НАРЯД #7: Планировщик задач, HVCI / Core Isolation, TPM 2.0 и SMBv1
+**Разрешённые файлы (строго без пересечений)**:
+- `src-tauri/src/platform/windows/*.rs`
+- `src/shared/i18n/findingLocalizerWindowsV6.ts`
+- `docs/WINDOWS_AUDIT.md`
+*(НЕ трогать `command_runner.rs`, `findingLocalizer.ts`, `platform/linux/`, `platform/android/`, `en.json`/`ru.json`, `docs/SYNC_BOARD.md`, НЕ делать `git commit`!)*
+
+**Что сделать**:
+- [ ] **1. Планировщик задач (`platform/windows/startup.rs`)**: добавить read-only аудит пользовательских / нестандартных задач через `AllowedBinary::WinSchtasks` (`schtasks /query /fo CSV /v` или `PowerShell Get-ScheduledTask` без мутации) — фильтровать штатные `\Microsoft\Windows\*`, выявлять задачи, запускающие скрипты/бинарники из подозрительных путей (`%TEMP%`, `%APPDATA%`, `Downloads`, `Public`, `powershell -enc`), с чистым парсером и unit-тестами.
+- [ ] **2. Изоляция ядра / HVCI и TPM 2.0 (`platform/windows/security_config.rs`)**:
+  - Читать статус **HVCI (Memory Integrity / Core Isolation)** из реестра (`HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity` → `Enabled`) и/или `Win32_DeviceGuard` (read-only).
+  - Читать статус **TPM 2.0** (read-only PowerShell `Get-Tpm` или `Win32_Tpm` / реестр; при отсутствии прав админа — честно `Inconclusive`, без ложного Fail).
+- [ ] **3. Устаревший протокол SMBv1 (`platform/windows/network.rs` или `security_config.rs`)**: read-only проверка включения **SMBv1** (`HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters` → `SMB1` / `Get-SmbServerConfiguration`): если явно включён (`1` / `True`) — `High / Fail` (риск WannaCry / EternalBlue), если отключён — `Pass`.
+- [ ] **4. Локализация + проверки**: добавить RU-переводы всех новых `WIN_*` правил в `src/shared/i18n/findingLocalizerWindowsV6.ts`, покрыть все новые парсеры unit-тестами (на Linux `#[cfg(any(target_os = "windows", test))]` они гоняются прямо в `cargo test --lib`!), прогнать `npx tsc --noEmit && npm run build`, `cargo test --lib`, `cargo clippy --all-targets -- -D warnings`, обновить `docs/WINDOWS_AUDIT.md`.
+
+---
+
+### Мозг Android (`byakko-android`) — НАРЯД #7: Private DNS, Sideloaded APK и Device Admin приложения
+**Разрешённые файлы (строго без пересечений)**:
+- `src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt`
+- `src-tauri/src/platform/android/*.rs`
+- `src/shared/i18n/findingLocalizerAndroidV6.ts`
+- `docs/ANDROID_AUDIT_REPORT.txt`
+*(НЕ трогать `command_runner.rs`, `findingLocalizer.ts`, `platform/linux/`, `platform/windows/`, `AndroidManifest.xml`, `en.json`/`ru.json`, `docs/SYNC_BOARD.md`, НЕ делать `git commit`!)*
+
+**Что сделать**:
+- [ ] **1. Private DNS / DNS-over-TLS (`AndroidAuditBridge.kt` + `platform/android/network.rs`)**:
+  - Читать `Settings.Global.getString(cr, "private_dns_mode")` (`off` / `opportunistic` / `hostname`) и `"private_dns_specifier"` (имя DoT-сервера) в `android_telemetry.json`.
+  - В `network.rs`: `hostname` (строгий DoT) → `Pass` (`Informational`), `opportunistic` (Авто) → `Pass` (`Informational` с заметкой), `off` → `Warn` (`Low`, рекомендация включить Private DNS).
+- [ ] **2. Детектор сторонних (sideloaded) APK (`AndroidAuditBridge.kt` + `platform/android/applications.rs`)**:
+  - Через `PackageManager.getInstallSourceInfo(pkg)` (API 30+) / `getInstallerPackageName(pkg)` (API < 30) для видимых пользовательских пакетов определять `installingPackageName`: если установщик не из доверенных магазинов (`com.android.vending`, `com.huawei.appmarket`, `com.hihonor.appmarket`, `com.sec.android.app.samsungapps`, `com.xiaomi.market`, `com.heytap.market`, `com.oppo.market`, `ru.vk.store`, `com.amazon.venezia`) и не пустой системный преинсталл — фиксировать список `sideloadedPackages` (исключая сам `com.byakko.sentinel` из тревоги, но можно упомянуть в evidence).
+  - В `applications.rs`: если обнаружены сторонние sideloaded-приложения — `Medium / Warn` со списком пакетов и установщиков в `technical_evidence` (на Android TV особенно ценно!).
+- [ ] **3. Приложения с правами Device Admin (`AndroidAuditBridge.kt` + `platform/android/permissions.rs`)**:
+  - Через `DevicePolicyManager.activeAdmins` собрать список активных администраторов устройства (разделяя системные/GMS и сторонние пакеты).
+  - В `permissions.rs`: сторонние активные Device Admin → `Medium / Warn` (с перечнем пакетов), только системные или 0 → `Pass`.
+- [ ] **4. Локализация + проверки**: добавить RU-переводы всех новых `AND_*` правил в `src/shared/i18n/findingLocalizerAndroidV6.ts`, покрыть новые парсеры unit-тестами, прогнать `npx tsc --noEmit && npm run build`, `:app:compileUniversalReleaseKotlin`, `cargo test --lib`, `cargo clippy --all-targets -- -D warnings`, обновить `docs/ANDROID_AUDIT_REPORT.txt`.
+
+---
+
+## 6. Предыдущий этап — НАРЯД #6 (ЗАВЕРШЁН в обновлённой `v0.5.4`)
 
 ### Мозг Android (`byakko-android`) — НАРЯД #6: Проверка обновлений через `latest.json` + открытие GitHub Releases
 **Разрешённые файлы**:

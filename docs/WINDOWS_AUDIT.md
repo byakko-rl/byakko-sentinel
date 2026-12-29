@@ -1,8 +1,7 @@
-# Byakko Sentinel — Аудит реализации версии для Windows 10/11 (`v0.5.0` → `v0.5.1`)
+# Byakko Sentinel — Аудит реализации версии для Windows 10/11 (`v0.5.0` → `v0.6.0`)
 
-> **Область аудита**: Windows-версия Byakko Sentinel (базис `v0.5.0`: коммиты `03426d5`..`24d9dbd` + доработки P1/P2 под `v0.5.1`).  
-> **Релиз `v0.5.0`**: [Byakko Sentinel v0.5.0](https://github.com/byakko-rl/byakko-sentinel/releases/tag/v0.5.0) (`Byakko.Sentinel_0.5.0_x64-setup.exe`, 4.11 МБ + `.sig` + `latest.json`).  
-> **Последнее обновление отчёта**: 2026-12-28 (`byakko-windows`).
+> **Область аудита**: Windows-версия Byakko Sentinel (`v0.5.0`–`v0.6.0`).  
+> **Последнее обновление отчёта**: 2026-12-29 (`byakko-windows`, НАРЯД #7 — `v0.6.0` Волна 1).
 
 ---
 
@@ -160,6 +159,36 @@
 - `cargo test`: **PASS** (**74/74** unit-тестов + **1/1** интеграционный тест).
 - `cargo clippy --all-targets -- -D warnings`: **PASS** (0 предупреждений).
 - `unsafe` в Rust: **0**.
+
+### НАРЯД #7 — Волна 1 `v0.6.0`: Планировщик задач, HVCI / Core Isolation, TPM 2.0 и SMBv1 (`2026-12-29`, `byakko-windows`)
+1. **[x] Read-only аудит Планировщика задач (`src-tauri/src/platform/windows/startup.rs`)**:
+   - Основной источник — `AllowedBinary::WinSchtasks` (`schtasks /query /fo CSV /v`) с RFC-4180 CSV-парсером `parse_schtasks_csv_output` (поддержка английских и русских заголовков, позиционный fallback, пропуск повторяющихся заголовков между папками, фильтрация штатных `\Microsoft\Windows\*`).
+   - Резервный источник — read-only PowerShell `Get-ScheduledTask` (`parse_scheduled_tasks_powershell_json`).
+   - Эвристика `is_suspicious_scheduled_task_command` выявляет активные нестандартные задачи, запускающие файлы/скрипты из `%TEMP%`, `%TMP%`, `%APPDATA%`, `\AppData\Roaming\`, `\Downloads\`, `\Users\Public\`, `%PUBLIC%`, скрипты из `\AppData\Local\`, а также `powershell -enc` / `-EncodedCommand`, `mshta`, `certutil`, `bitsadmin`, `wscript`, `cscript`, `regsvr32`.
+   - Новые правила: `WIN_STARTUP_SCHEDULED_TASK_SUSPICIOUS` (`Medium / Warn`), `WIN_STARTUP_SCHEDULED_TASKS_INVENTORY` (`Informational / Pass`).
+   - Unit-тесты: `parses_schtasks_csv_filters_builtin_and_flags_suspicious`, `parses_schtasks_csv_russian_headers_and_powershell_json`.
+2. **[x] Проверка HVCI (Memory Integrity / Core Isolation) и TPM 2.0 (`src-tauri/src/platform/windows/security_config.rs`)**:
+   - **HVCI**: read-only чтение `Win32_DeviceGuard` (`VirtualizationBasedSecurityStatus`, `SecurityServicesRunning` с кодом сервиса `2` для HVCI) и реестра `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled` (`parse_hvci_state`). Если HVCI настроен в реестре, но не запущен в `Win32_DeviceGuard`, честно фиксируется `Disabled` с пояснением в `technical_evidence`.
+     - Новые правила: `WIN_SEC_HVCI_ENABLED` (`Informational / Pass`), `WIN_SEC_HVCI_DISABLED` (`Medium / Warn`).
+   - **TPM 2.0**: read-only PowerShell `Get-Tpm` + `Win32_Tpm` (`SpecVersion`) с парсером `parse_tpm_powershell_output` / `parse_tpm_json`. При отказе в доступе (`Access is denied` / `0x80070005` / `Administrator privileges`) без прав администратора честно возвращается `Inconclusive` (`WIN_SEC_TPM_ELEVATION_REQUIRED`, `requires_elevation: true`, `ModuleExecutionStatus::Partial`), без ложного `Fail`.
+     - Новые правила: `WIN_SEC_TPM_READY` (`Informational / Pass`), `WIN_SEC_TPM_NOT_READY` (`Low / Warn`), `WIN_SEC_TPM_NOT_PRESENT` (`Low / Warn`), `WIN_SEC_TPM_ELEVATION_REQUIRED` (`Informational / Inconclusive`).
+   - Unit-тесты: `parses_hvci_from_device_guard_and_registry`, `parses_tpm_states_including_elevation_required`.
+3. **[x] Усиленная проверка устаревшего протокола SMBv1 (`src-tauri/src/platform/windows/network.rs`)**:
+   - Объединены read-only проверки реестра (`LanmanServer\Parameters\SMB1`, `Services\mrxsmb10\Start`) и PowerShell `Get-SmbServerConfiguration` (`EnableSMB1Protocol`) через чистые парсеры `parse_smb_server_config_json` и `evaluate_smbv1_state`.
+   - При включённом SMBv1 (`1` / `True` / активный драйвер `mrxsmb10`) — `WIN_NETWORK_SMBV1_ENABLED` (`High / Fail`, риск WannaCry / EternalBlue); при отключённом — явный `WIN_NETWORK_SMBV1_DISABLED` (`Informational / Pass`).
+   - Unit-тест: `parses_smbv1_config_and_evaluates_states`.
+4. **[x] Русская локализация (`src/shared/i18n/findingLocalizerWindowsV6.ts`)**:
+   - Добавлены переводы всех 9 новых правил `v0.6.0` (`WIN_STARTUP_SCHEDULED_TASK_SUSPICIOUS`, `WIN_STARTUP_SCHEDULED_TASKS_INVENTORY`, `WIN_SEC_HVCI_ENABLED`, `WIN_SEC_HVCI_DISABLED`, `WIN_SEC_TPM_READY`, `WIN_SEC_TPM_NOT_READY`, `WIN_SEC_TPM_NOT_PRESENT`, `WIN_SEC_TPM_ELEVATION_REQUIRED`, `WIN_NETWORK_SMBV1_DISABLED`).
+   - Итоговый паритет всех Windows-правил `WIN_*` (`platform/windows/*.rs` vs `findingLocalizer.ts` + `findingLocalizerWindowsV6.ts`): **53 / 53 (100%, 0 пропусков)**.
+
+### Статус проверок (`2026-12-29`, `v0.6.0` Волна 1 после НАРЯД #7)
+- `npx tsc --noEmit && npm run build`: **PASS** (0 ошибок).
+- Паритет i18n (`en.json` / `ru.json`): **PASS** (`299 / 299`, 0 расхождений).
+- Паритет правил `WIN_*`: **PASS** (`53 / 53`, 0 пропусков).
+- `cargo test --lib`: **PASS** (**98/98** unit-тестов, включая **5** новых Windows-тестов).
+- `cargo clippy --all-targets -- -D warnings`: **0 предупреждений** в `src-tauri/src/platform/windows/*.rs` (зафиксировано 2 посторонних предупреждения `clippy::collapsible_match` в параллельно изменяемых `src-tauri/src/platform/linux/applications.rs:546` и `security_config.rs:429` — зона `byakko-linux`, не затрагивалась).
+- `unsafe` в `src-tauri/src/platform/windows/`: **0**.
+- Изменённые файлы (строго в зоне `byakko-windows`): `src-tauri/src/platform/windows/startup.rs`, `src-tauri/src/platform/windows/security_config.rs`, `src-tauri/src/platform/windows/network.rs`, `src/shared/i18n/findingLocalizerWindowsV6.ts`, `docs/WINDOWS_AUDIT.md`. `git commit` не выполнялся.
 
 ### P3 — Информационно
 7. **Windows SmartScreen при первом запуске `.exe`**:

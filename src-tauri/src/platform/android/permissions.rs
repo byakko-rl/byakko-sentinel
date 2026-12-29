@@ -183,6 +183,89 @@ impl AuditCheck for PermissionsAudit {
             });
         }
 
+        // 6. Active Device Admin applications via DevicePolicyManager
+        if let Some(ref telemetry) = native {
+            if telemetry.device_admins_checked == Some(true) {
+                let (system_admins, third_party_admins) =
+                    partition_device_admins(&telemetry.device_admins);
+
+                if !third_party_admins.is_empty() {
+                    let third_party_str = third_party_admins.join(", ");
+                    let mut evidence = format!(
+                        "third_party ({}): {third_party_str}",
+                        third_party_admins.len()
+                    );
+                    if !system_admins.is_empty() {
+                        evidence.push_str(&format!(
+                            "; system ({}): {}",
+                            system_admins.len(),
+                            system_admins.join(", ")
+                        ));
+                    }
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_DEVICE_ADMIN_THIRD_PARTY".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: format!(
+                            "Third-party Device Admin application(s) active ({})",
+                            third_party_admins.len()
+                        ),
+                        description: format!(
+                            "Detected {} non-system active Device Administrator component(s): {third_party_str}.",
+                            third_party_admins.len()
+                        ),
+                        technical_evidence: evidence,
+                        potential_impact: "Apps with Device Admin privileges can enforce lock policies, lock or wipe the device, and resist uninstallation until deactivated.".to_string(),
+                        recommended_action: "Review Settings → Security → Device admin apps and revoke Device Admin privileges from any app you do not explicitly trust or use for corporate MDM.".to_string(),
+                        component: "Device Admin Apps".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": third_party_admins.len(),
+                            "packages": third_party_str,
+                            "systemCount": system_admins.len()
+                        }),
+                    });
+                } else {
+                    let evidence = if system_admins.is_empty() {
+                        "active_admins=0".to_string()
+                    } else {
+                        format!(
+                            "third_party=0; system_only ({}): {}",
+                            system_admins.len(),
+                            system_admins.join(", ")
+                        )
+                    };
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_DEVICE_ADMIN_NONE_OR_SYSTEM".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "No third-party Device Admin applications active".to_string(),
+                        description: if system_admins.is_empty() {
+                            "No active Device Administrator applications were detected on this device.".to_string()
+                        } else {
+                            format!(
+                                "Only {} built-in system/GMS Device Administrator component(s) are active; no third-party Device Admin apps detected.",
+                                system_admins.len()
+                            )
+                        },
+                        technical_evidence: evidence,
+                        potential_impact: "No third-party app holds elevated Device Administrator control over device lock or wipe policies.".to_string(),
+                        recommended_action: "No action required.".to_string(),
+                        component: "Device Admin Apps".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "systemCount": system_admins.len(),
+                            "systemPackages": system_admins.join(", ")
+                        }),
+                    });
+                }
+            }
+        }
+
         ModuleResult {
             module: ModuleId::Permissions,
             status: ModuleExecutionStatus::Completed,
@@ -191,5 +274,69 @@ impl AuditCheck for PermissionsAudit {
             limitations,
             findings,
         }
+    }
+}
+
+const SYSTEM_DEVICE_ADMIN_PREFIXES: &[&str] = &[
+    "com.android.",
+    "com.google.android.",
+    "com.samsung.",
+    "com.sec.android.",
+    "com.miui.",
+    "com.xiaomi.",
+    "com.coloros.",
+    "com.oplus.",
+    "com.heytap.",
+    "com.hihonor.",
+    "com.huawei.",
+    "com.motorola.",
+    "com.oneplus.",
+    "com.sonyericsson.",
+    "com.lge.",
+];
+
+pub(crate) fn is_system_device_admin(component: &str) -> bool {
+    let pkg = component.split('/').next().unwrap_or(component).trim();
+    let lower = pkg.to_ascii_lowercase();
+    SYSTEM_DEVICE_ADMIN_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
+
+pub(crate) fn partition_device_admins(admins: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut system = Vec::new();
+    let mut third_party = Vec::new();
+    for admin in admins {
+        let trimmed = admin.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if is_system_device_admin(trimmed) {
+            system.push(trimmed.to_string());
+        } else {
+            third_party.push(trimmed.to_string());
+        }
+    }
+    (system, third_party)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partitions_system_and_third_party_device_admins() {
+        let admins = vec![
+            "com.google.android.gms/com.google.android.gms.mdm.receivers.MdmDeviceAdminReceiver"
+                .to_string(),
+            "com.samsung.android.fmm/.AdminReceiver".to_string(),
+            "com.unknown.locker/.DeviceAdmin".to_string(),
+            "org.mdm.corp/.CorpAdminReceiver".to_string(),
+        ];
+        let (system, third_party) = partition_device_admins(&admins);
+        assert_eq!(system.len(), 2);
+        assert_eq!(third_party.len(), 2);
+        assert_eq!(third_party[0], "com.unknown.locker/.DeviceAdmin");
+        assert_eq!(third_party[1], "org.mdm.corp/.CorpAdminReceiver");
     }
 }

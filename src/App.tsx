@@ -14,6 +14,7 @@ import {
   getPreferences,
   getStorageStats,
   isTauriRuntime,
+  recalculateLatestAudit,
   runPrivilegedAudit,
   runSecurityAudit,
   updatePreferences,
@@ -39,6 +40,7 @@ const DEFAULT_PREFERENCES: AppPreferences = {
   themeConcept: "soft-graphite",
   themeMode: "dark",
   uiScale: "standard",
+  auditProfile: "home",
 };
 
 function formatError(err: unknown): string {
@@ -187,10 +189,11 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.5.4"}
+              appVersion={appInfo?.version ?? "0.6.0"}
               osFamily={osFamily}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}
+              onAuditUpdated={onAuditUpdated}
               onSavePreferences={onSavePreferences}
             />
           )}
@@ -262,15 +265,22 @@ export default function App() {
   }, [preferences.themeConcept, preferences.themeMode, preferences.uiScale]);
 
   const handleSavePreferences = useCallback(async (next: AppPreferences) => {
+    const profileChanged = next.auditProfile !== preferences.auditProfile;
     setPreferences(next);
     if (!isTauriRuntime()) {
       return;
     }
     const saved = await updatePreferences(next);
     setPreferences(saved);
+    if (profileChanged) {
+      const recalculated = await recalculateLatestAudit();
+      if (recalculated) {
+        setLatestAudit(recalculated);
+      }
+    }
     const stats = await getStorageStats();
     setStorageStats(stats);
-  }, []);
+  }, [preferences.auditProfile]);
 
   // Global hotkey: KeyT toggles Light / Dark on any keyboard layout (EN/RU)
   useEffect(() => {

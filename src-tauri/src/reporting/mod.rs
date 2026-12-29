@@ -113,6 +113,7 @@ mod tests {
                 info_count: 0,
                 passed_count: 5,
                 inconclusive_count: 0,
+                accepted_count: 0,
             },
             modules: vec![],
         }

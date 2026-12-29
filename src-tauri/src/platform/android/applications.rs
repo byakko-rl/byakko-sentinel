@@ -3,7 +3,9 @@ use crate::engine::traits::AuditCheck;
 use crate::models::{
     Finding, FindingStatus, ModuleExecutionStatus, ModuleId, ModuleResult, Severity,
 };
-use crate::platform::android::{read_android_setting, read_native_telemetry};
+use crate::platform::android::{
+    read_android_setting, read_native_telemetry, AndroidInstalledAppSource,
+};
 use serde_json::json;
 use std::time::Instant;
 use uuid::Uuid;
@@ -167,6 +169,108 @@ impl AuditCheck for ApplicationsAudit {
             });
         }
 
+        // 4. Sideloaded APK detection via PackageManager install source info
+        if let Some(ref telemetry) = native {
+            let has_install_data = telemetry.sideload_checked == Some(true)
+                || !telemetry.user_app_installers.is_empty()
+                || !telemetry.sideloaded_packages.is_empty();
+            if has_install_data {
+                checked_any = true;
+                let source_list = if !telemetry.user_app_installers.is_empty() {
+                    &telemetry.user_app_installers
+                } else {
+                    &telemetry.sideloaded_packages
+                };
+                let (sideloaded, self_entry) = classify_sideloaded_packages(source_list);
+                let inspected = source_list.len();
+
+                let self_note = self_entry.as_ref().map(|entry| {
+                    format!(
+                        "self_excluded={} (installer={})",
+                        entry.package_name,
+                        entry.installer.as_deref().unwrap_or("unknown")
+                    )
+                });
+
+                if !sideloaded.is_empty() {
+                    let preview_items: Vec<String> = sideloaded
+                        .iter()
+                        .take(20)
+                        .map(|app| {
+                            format!(
+                                "{} (installer={})",
+                                app.package_name,
+                                app.installer.as_deref().unwrap_or("unknown")
+                            )
+                        })
+                        .collect();
+                    let mut evidence = format!(
+                        "sideloaded={} (inspected={}): {}",
+                        sideloaded.len(),
+                        inspected,
+                        preview_items.join(", ")
+                    );
+                    if let Some(note) = self_note {
+                        evidence.push_str(&format!("; {note}"));
+                    }
+                    let pkg_names = sideloaded
+                        .iter()
+                        .take(10)
+                        .map(|a| a.package_name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_SIDELOADED_APPS_DETECTED".to_string(),
+                        module: ModuleId::Applications,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: format!(
+                            "Sideloaded applications detected ({})",
+                            sideloaded.len()
+                        ),
+                        description: format!(
+                            "Detected {} user-installed application(s) installed outside trusted official app stores: {pkg_names}.",
+                            sideloaded.len()
+                        ),
+                        technical_evidence: evidence,
+                        potential_impact: "Apps installed from manual APK files, browsers, or third-party installers bypass official store review and automatic security updates.".to_string(),
+                        recommended_action: "Verify that each sideloaded package comes from a trusted source (e.g., official GitHub Releases with SHA-256 verification or F-Droid), and uninstall any unrecognized APKs.".to_string(),
+                        component: "Sideloaded APKs".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": sideloaded.len(),
+                            "packages": pkg_names,
+                            "inspected": inspected
+                        }),
+                    });
+                } else {
+                    let mut evidence = format!("sideloaded=0; inspected={inspected}");
+                    if let Some(note) = self_note {
+                        evidence.push_str(&format!("; {note}"));
+                    }
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_NO_SIDELOADED_APPS".to_string(),
+                        module: ModuleId::Applications,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "No third-party sideloaded applications detected".to_string(),
+                        description: format!(
+                            "All {inspected} inspected user-installed package(s) originate from trusted app stores or system preinstalls."
+                        ),
+                        technical_evidence: evidence,
+                        potential_impact: "Reduces the risk of untrusted or tampered APK packages on this device.".to_string(),
+                        recommended_action: "Continue installing apps only from trusted official stores or verified repositories.".to_string(),
+                        component: "Sideloaded APKs".to_string(),
+                        requires_elevation: false,
+                        params: json!({ "inspected": inspected }),
+                    });
+                }
+            }
+        }
+
         if !checked_any {
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
@@ -228,6 +332,53 @@ pub(crate) fn evaluate_play_protect(
     }
 }
 
+const SELF_PACKAGE_NAME: &str = "com.byakko.sentinel";
+
+const TRUSTED_APP_STORES: &[&str] = &[
+    "com.android.vending",
+    "com.huawei.appmarket",
+    "com.hihonor.appmarket",
+    "com.sec.android.app.samsungapps",
+    "com.xiaomi.market",
+    "com.heytap.market",
+    "com.oppo.market",
+    "ru.vk.store",
+    "com.amazon.venezia",
+];
+
+pub(crate) fn is_trusted_app_store(installer: &str) -> bool {
+    let trimmed = installer.trim();
+    TRUSTED_APP_STORES
+        .iter()
+        .any(|store| store.eq_ignore_ascii_case(trimmed))
+}
+
+/// Filters visible user apps into sideloaded third-party apps (excluding trusted stores,
+/// empty preinstall installers, and Byakko Sentinel itself, which is returned separately for evidence).
+pub(crate) fn classify_sideloaded_packages(
+    apps: &[AndroidInstalledAppSource],
+) -> (Vec<AndroidInstalledAppSource>, Option<AndroidInstalledAppSource>) {
+    let mut sideloaded = Vec::new();
+    let mut self_entry = None;
+
+    for app in apps {
+        let Some(installer) = app.installer.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            // Empty installer on OEM preinstalls is ignored to avoid false positives.
+            continue;
+        };
+        if is_trusted_app_store(installer) {
+            continue;
+        }
+        if app.package_name.eq_ignore_ascii_case(SELF_PACKAGE_NAME) {
+            self_entry = Some(app.clone());
+            continue;
+        }
+        sideloaded.push(app.clone());
+    }
+
+    (sideloaded, self_entry)
+}
+
 pub(crate) fn parse_pm_list_packages(output: &str) -> Vec<String> {
     output
         .lines()
@@ -274,6 +425,45 @@ mod tests {
         assert_eq!(
             evaluate_play_protect(None, Some(true)),
             PlayProtectVerdict::Unavailable
+        );
+    }
+
+    #[test]
+    fn classifies_sideloaded_packages_and_excludes_trusted_stores_and_self() {
+        let apps = vec![
+            AndroidInstalledAppSource {
+                package_name: "org.mozilla.firefox".to_string(),
+                installer: Some("com.android.vending".to_string()),
+            },
+            AndroidInstalledAppSource {
+                package_name: "ru.sberbankmobile".to_string(),
+                installer: Some("ru.vk.store".to_string()),
+            },
+            AndroidInstalledAppSource {
+                package_name: "com.oem.preinstall".to_string(),
+                installer: None,
+            },
+            AndroidInstalledAppSource {
+                package_name: "com.byakko.sentinel".to_string(),
+                installer: Some("com.google.android.packageinstaller".to_string()),
+            },
+            AndroidInstalledAppSource {
+                package_name: "com.example.sideloaded".to_string(),
+                installer: Some("com.google.android.packageinstaller".to_string()),
+            },
+            AndroidInstalledAppSource {
+                package_name: "com.tv.iptv.mod".to_string(),
+                installer: Some("com.android.shell".to_string()),
+            },
+        ];
+
+        let (sideloaded, self_entry) = classify_sideloaded_packages(&apps);
+        assert_eq!(sideloaded.len(), 2);
+        assert_eq!(sideloaded[0].package_name, "com.example.sideloaded");
+        assert_eq!(sideloaded[1].package_name, "com.tv.iptv.mod");
+        assert_eq!(
+            self_entry.as_ref().map(|e| e.package_name.as_str()),
+            Some("com.byakko.sentinel")
         );
     }
 }

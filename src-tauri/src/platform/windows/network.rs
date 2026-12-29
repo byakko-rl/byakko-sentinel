@@ -1,4 +1,6 @@
-use crate::engine::command_runner::{run_readonly_command, AllowedBinary};
+use crate::engine::command_runner::{
+    run_readonly_command, run_readonly_powershell, AllowedBinary,
+};
 use crate::engine::traits::AuditCheck;
 use crate::models::{
     Finding, FindingStatus, ModuleExecutionStatus, ModuleId, ModuleResult, Severity,
@@ -6,7 +8,7 @@ use crate::models::{
 use crate::platform::windows::{parse_reg_dword, parse_reg_query_line};
 use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub struct NetworkAudit;
@@ -31,23 +33,42 @@ impl AuditCheck for NetworkAudit {
         let mut findings = Vec::new();
         let mut limitations = Vec::new();
 
-        // 1. Check SMBv1 protocol status (legacy critical risk)
-        if check_smbv1_enabled() {
-            findings.push(Finding {
-                id: Uuid::new_v4().to_string(),
-                rule_id: "WIN_NETWORK_SMBV1_ENABLED".to_string(),
-                module: ModuleId::Network,
-                severity: Severity::High,
-                status: FindingStatus::Fail,
-                title: "Legacy SMBv1 protocol appears enabled".to_string(),
-                description: "Registry settings indicate that the deprecated SMBv1 server or client driver (`mrxsmb10` / `SMB1`) is active.".to_string(),
-                technical_evidence: r"Checked LanmanServer\Parameters\SMB1 and Services\mrxsmb10\Start: SMBv1 is enabled.".to_string(),
-                potential_impact: "SMBv1 lacks modern encryption/signing and is a primary vector for ransomware and lateral movement (e.g., EternalBlue-class attacks).".to_string(),
-                recommended_action: "Disable SMBv1 via elevated PowerShell: `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol`.".to_string(),
-                component: "smb".to_string(),
-                requires_elevation: false,
-                params: json!({}),
-            });
+        // 1. Check SMBv1 protocol status (legacy critical risk: WannaCry / EternalBlue)
+        match query_smbv1_status() {
+            SmbV1State::Enabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_SMBV1_ENABLED".to_string(),
+                    module: ModuleId::Network,
+                    severity: Severity::High,
+                    status: FindingStatus::Fail,
+                    title: "Legacy SMBv1 protocol is enabled".to_string(),
+                    description: "Windows SMB server configuration or registry settings indicate that the deprecated SMBv1 protocol (`SMB1` / `EnableSMB1Protocol` / `mrxsmb10`) is enabled.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "SMBv1 lacks modern encryption/signing and is a primary vector for ransomware and lateral movement (e.g., WannaCry / EternalBlue-class attacks).".to_string(),
+                    recommended_action: "Disable SMBv1 via elevated PowerShell: `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol` and `Set-SmbServerConfiguration -EnableSMB1Protocol $false`.".to_string(),
+                    component: "smb".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            SmbV1State::Disabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_SMBV1_DISABLED".to_string(),
+                    module: ModuleId::Network,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "Legacy SMBv1 protocol is disabled".to_string(),
+                    description: "The deprecated SMBv1 protocol is disabled or not installed on this Windows system.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Eliminates exposure to legacy SMBv1 vulnerabilities such as EternalBlue / WannaCry.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "smb".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
         }
 
         // 2. Enumerate listening sockets via `netstat -ano` and map PIDs via `tasklist /FO CSV /NH`
@@ -222,54 +243,80 @@ fn format_socket_line(s: &ListeningSocket) -> String {
     )
 }
 
-fn check_smbv1_enabled() -> bool {
-    // Check LanmanServer\Parameters\SMB1 (explicitly 1 = enabled)
-    if let Ok(out) = run_readonly_command(
-        AllowedBinary::WinReg,
-        &[
-            "query",
-            r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
-            "/v",
-            "SMB1",
-        ],
-    ) {
-        if out.success() {
-            for line in out.stdout.lines() {
-                if let Some((name, _rt, val)) = parse_reg_query_line(line) {
-                    if name.eq_ignore_ascii_case("SMB1") && parse_reg_dword(val) == Some(1) {
-                        return true;
-                    }
-                }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SmbV1State {
+    Enabled(String),
+    Disabled(String),
+}
+
+fn query_smbv1_status() -> SmbV1State {
+    // 1. Registry checks (fast, no elevation needed)
+    let smb1_reg = query_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters",
+        "SMB1",
+    );
+    let mrxsmb10_start = query_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb10",
+        "Start",
+    );
+
+    // 2. PowerShell Get-SmbServerConfiguration (may require elevation on some systems; best-effort)
+    let ps_script = "Get-SmbServerConfiguration -ErrorAction SilentlyContinue | Select-Object EnableSMB1Protocol | ConvertTo-Json -Compress";
+    let ps_enabled = run_readonly_powershell(ps_script, Duration::from_secs(8))
+        .ok()
+        .filter(|o| o.success() && !o.stdout.trim().is_empty())
+        .and_then(|o| parse_smb_server_config_json(&o.stdout));
+
+    evaluate_smbv1_state(smb1_reg, mrxsmb10_start, ps_enabled)
+}
+
+fn query_reg_dword(key: &str, value_name: &str) -> Option<u32> {
+    let out = run_readonly_command(AllowedBinary::WinReg, &["query", key, "/v", value_name]).ok()?;
+    if !out.success() {
+        return None;
+    }
+    for line in out.stdout.lines() {
+        if let Some((name, _rt, val)) = parse_reg_query_line(line) {
+            if name.eq_ignore_ascii_case(value_name) {
+                return parse_reg_dword(val);
             }
         }
     }
+    None
+}
 
-    // Check mrxsmb10 driver Start value (2 = Auto, 3 = Manual; 4 = Disabled; absent = not installed)
-    if let Ok(out) = run_readonly_command(
-        AllowedBinary::WinReg,
-        &[
-            "query",
-            r"HKLM\SYSTEM\CurrentControlSet\Services\mrxsmb10",
-            "/v",
-            "Start",
-        ],
-    ) {
-        if out.success() {
-            for line in out.stdout.lines() {
-                if let Some((name, _rt, val)) = parse_reg_query_line(line) {
-                    if name.eq_ignore_ascii_case("Start") {
-                        if let Some(start) = parse_reg_dword(val) {
-                            if start != 4 {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+pub(crate) fn parse_smb_server_config_json(json_str: &str) -> Option<bool> {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return None;
     }
+    let val = serde_json::from_str::<serde_json::Value>(trimmed).ok()?;
+    let obj = match &val {
+        serde_json::Value::Array(arr) => arr.first()?,
+        serde_json::Value::Object(_) => &val,
+        _ => return None,
+    };
+    obj.get("EnableSMB1Protocol").and_then(|v| v.as_bool())
+}
 
-    false
+pub(crate) fn evaluate_smbv1_state(
+    smb1_reg: Option<u32>,
+    mrxsmb10_start: Option<u32>,
+    ps_enable_smb1: Option<bool>,
+) -> SmbV1State {
+    let ev = format!(
+        "LanmanServer\\Parameters\\SMB1={:?}\nServices\\mrxsmb10\\Start={:?}\nGet-SmbServerConfiguration.EnableSMB1Protocol={:?}",
+        smb1_reg, mrxsmb10_start, ps_enable_smb1
+    );
+
+    if smb1_reg == Some(1)
+        || ps_enable_smb1 == Some(true)
+        || mrxsmb10_start.is_some_and(|start| start != 4)
+    {
+        SmbV1State::Enabled(ev)
+    } else {
+        SmbV1State::Disabled(ev)
+    }
 }
 
 fn build_pid_process_map() -> HashMap<u32, String> {
@@ -414,5 +461,44 @@ Active Connections
         assert_eq!(sockets[0].process_name.as_deref(), Some("System"));
         assert_eq!(sockets[1].port, 5432);
         assert!(sockets[1].is_loopback);
+    }
+
+    #[test]
+    fn parses_smbv1_config_and_evaluates_states() {
+        assert_eq!(
+            parse_smb_server_config_json(r#"{"EnableSMB1Protocol":true}"#),
+            Some(true)
+        );
+        assert_eq!(
+            parse_smb_server_config_json(r#"{"EnableSMB1Protocol":false}"#),
+            Some(false)
+        );
+        assert_eq!(parse_smb_server_config_json(""), None);
+
+        // Enabled via registry SMB1=1
+        assert!(matches!(
+            evaluate_smbv1_state(Some(1), None, None),
+            SmbV1State::Enabled(_)
+        ));
+        // Enabled via PowerShell EnableSMB1Protocol=true
+        assert!(matches!(
+            evaluate_smbv1_state(None, None, Some(true)),
+            SmbV1State::Enabled(_)
+        ));
+        // Enabled via mrxsmb10 Start=3 (Manual)
+        assert!(matches!(
+            evaluate_smbv1_state(Some(0), Some(3), Some(false)),
+            SmbV1State::Enabled(_)
+        ));
+        // Disabled cleanly (SMB1=0, mrxsmb10 Start=4, PS=false)
+        assert!(matches!(
+            evaluate_smbv1_state(Some(0), Some(4), Some(false)),
+            SmbV1State::Disabled(_)
+        ));
+        // Default modern Windows (keys absent, PS=false)
+        assert!(matches!(
+            evaluate_smbv1_state(None, None, Some(false)),
+            SmbV1State::Disabled(_)
+        ));
     }
 }

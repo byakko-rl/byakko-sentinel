@@ -2,6 +2,23 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.6.0] - 2026-12-29
+
+### Audit Profiles, Risk Acceptance & Major Cross-Platform Engine Upgrade
+- **Audit Profiles & Local Risk Acceptance (Linux, Windows, Android & Android TV)**:
+  - Added 3 deterministic scoring profiles in Settings: **Home** (balanced), **Public Wi-Fi** (stricter weighting on Firewall, Network Exposure, and SSH), and **Developer** (relaxes Low/Medium penalties on expected dev tools while never waiving Critical issues). Switching profiles immediately recalculates the latest audit.
+  - Added **Accept risk** (with optional reason, persisted in local SQLite `accepted_risks` via schema v2) and **Restore to score** directly on every finding card and in Settings. Accepted findings incur 0 penalty while preserving verbatim `technical_evidence`.
+- **Linux Multi-Distro Support**:
+  - Expanded read-only Linux auditing beyond Ubuntu/Debian to **Fedora / RHEL / Rocky / Alma / CentOS** (`dnf`, `firewalld`, SELinux `getenforce`/`sestatus`, `/etc/yum.repos.d/*.repo`), **Arch / Manjaro / EndeavourOS / CachyOS** (`checkupdates`/`pacman`, `/etc/pacman.conf`), and **openSUSE / SLES** (`zypper --no-refresh`, `firewalld`, `/etc/zypp/repos.d/*.repo`).
+- **Windows 10/11 Engine Upgrade**:
+  - Added read-only **Scheduled Tasks** auditing (filtering built-in `\Microsoft\Windows\*` tasks and flagging suspicious user-space/encoded triggers).
+  - Added **HVCI (Memory Integrity / Core Isolation)** and **TPM 2.0** checks (gracefully reporting `Inconclusive` without admin rights instead of false failures).
+  - Enhanced **SMBv1** detection combining registry and `Get-SmbServerConfiguration`.
+- **Android & Android TV Engine Upgrade**:
+  - Added **Private DNS (DNS-over-TLS)** posture auditing (`off` / `opportunistic` / `hostname`).
+  - Added **Sideloaded APK** detection via `getInstallSourceInfo` / `getInstallerPackageName` (with trusted store allowlist and transparent self-exclusion).
+  - Added active **Device Admin** auditing separating system/GMS admins from third-party apps.
+
 ## [0.5.4] - 2026-12-29
 
 ### Android OEM Hardening, Shield Branding & Android Update Checker

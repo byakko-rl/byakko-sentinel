@@ -1,4 +1,7 @@
 import type { Finding, SupportedLocale } from "@/shared/types";
+import { localizeLinuxV6FindingRu } from "./findingLocalizerLinuxV6";
+import { localizeWindowsV6FindingRu } from "./findingLocalizerWindowsV6";
+import { localizeAndroidV6FindingRu } from "./findingLocalizerAndroidV6";
 
 export interface LocalizedFindingText {
   title: string;
@@ -1759,12 +1762,18 @@ export function localizeFinding(
           "Проверьте вручную Play Protect и список установленных приложений в «Настройки -> Приложения».",
       };
 
-    default:
+    default: {
+      const ext =
+        localizeLinuxV6FindingRu(finding) ??
+        localizeWindowsV6FindingRu(finding) ??
+        localizeAndroidV6FindingRu(finding);
+      if (ext) return ext;
       return {
         title: finding.title,
         description: finding.description,
         potentialImpact: finding.potentialImpact,
         recommendedAction: finding.recommendedAction,
       };
+    }
   }
 }

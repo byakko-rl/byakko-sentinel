@@ -714,3 +714,84 @@ Android (Rust aarch64 + Kotlin Gradle).
 - Rust unit tests (`cargo test --lib`):                            PASS (80 / 80 unit)
 - Rust Clippy (`cargo clippy --all-targets -- -D warnings`):       PASS (0 предупреждений)
 ================================================================================
+
+================================================================================
+16. НАРЯД #7 — v0.6.0 ВОЛНА 1: PRIVATE DNS, SIDELOADED APK И DEVICE ADMIN
+================================================================================
+Дата: 2026-12-29
+Задача: расширить Android / Android TV движок тремя новыми read-only проверками
+(Private DNS / DNS-over-TLS, детектор сторонних sideloaded APK и проверка
+активных Device Admin приложений с разделением системных и сторонних), добавить
+RU-переводы в `findingLocalizerAndroidV6.ts`, покрыть парсеры unit-тестами и
+прогнать все проверки.
+
+Изменённые файлы (строго в зоне файлов НАРЯДА #7):
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt
+  - src-tauri/src/platform/android/mod.rs
+  - src-tauri/src/platform/android/network.rs
+  - src-tauri/src/platform/android/firewall.rs
+  - src-tauri/src/platform/android/applications.rs
+  - src-tauri/src/platform/android/permissions.rs
+  - src/shared/i18n/findingLocalizerAndroidV6.ts
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (`AndroidManifest.xml`, `command_runner.rs`, `findingLocalizer.ts`,
+  `platform/linux/`, `platform/windows/`, `en.json`/`ru.json`,
+  `docs/SYNC_BOARD.md` не изменялись; `git commit` не выполнялся.)
+
+Что реализовано:
+1. Private DNS / DNS-over-TLS (`AndroidAuditBridge.kt` + `network.rs` + `firewall.rs`):
+   - `AndroidAuditBridge.kt` читает `Settings.Global` (`private_dns_mode`,
+     `private_dns_specifier`) и `LinkProperties` (`isPrivateDnsActive`,
+     `privateDnsServerName`) в `android_telemetry.json`.
+   - Проверка Private DNS перенесена в `platform/android/network.rs` (убран
+     дубль из `firewall.rs`) и выполняется независимо от SELinux-ограничения
+     `/proc/net/tcp*` (ранний `return` при `!read_any_proc` убран).
+   - Выделена чистая функция `evaluate_private_dns(...)`:
+     * `hostname` (строгий DoT) -> `AND_PRIVATE_DNS_STRICT` (`Informational / Pass`)
+     * `opportunistic` (Авто) -> `AND_PRIVATE_DNS_AUTO` (`Informational / Pass` с заметкой)
+     * `off` -> `AND_PRIVATE_DNS_OFF` (`Low / Warn`, рекомендация включить Private DNS)
+   - Unit-тест: `evaluates_private_dns_modes_correctly`.
+
+2. Детектор сторонних (sideloaded) APK (`AndroidAuditBridge.kt` + `mod.rs` + `applications.rs`):
+   - В `AndroidAuditBridge.kt` для всех видимых пользовательских пакетов
+     собирается `installingPackageName` через `PackageManager.getInstallSourceInfo(pkg)`
+     (API 30+) / `getInstallerPackageName(pkg)` (API < 30); в
+     `android_telemetry.json` записываются `sideloadChecked`, `userAppInstallers`
+     и `sideloadedPackages`.
+   - В `applications.rs` выделена чистая функция `classify_sideloaded_packages(...)`
+     со списком 9 доверенных магазинов (`com.android.vending`,
+     `com.huawei.appmarket`, `com.hihonor.appmarket`,
+     `com.sec.android.app.samsungapps`, `com.xiaomi.market`,
+     `com.heytap.market`, `com.oppo.market`, `ru.vk.store`,
+     `com.amazon.venezia`). Пустые установщики OEM-преинсталлов игнорируются;
+     сам `com.byakko.sentinel` исключается из тревоги, но прозрачно фиксируется
+     в `technical_evidence` (`self_excluded=...`).
+   - При обнаружении сторонних sideloaded-приложений выставляется
+     `AND_SIDELOADED_APPS_DETECTED` (`Medium / Warn`) со списком пакетов и
+     установщиков в `technical_evidence`; при отсутствии — `AND_NO_SIDELOADED_APPS`
+     (`Informational / Pass`).
+   - Unit-тест: `classifies_sideloaded_packages_and_excludes_trusted_stores_and_self`.
+
+3. Проверка активных Device Admin (`AndroidAuditBridge.kt` + `mod.rs` + `permissions.rs`):
+   - В `AndroidAuditBridge.kt` через `DevicePolicyManager.activeAdmins`
+     собираются `deviceAdminsChecked` и `deviceAdmins` (в отдельном `try/catch`).
+   - В `permissions.rs` выделена чистая функция `partition_device_admins(...)`,
+     разделяющая системные/GMS/OEM компоненты и сторонние пакеты.
+   - Сторонние активные Device Admin -> `AND_DEVICE_ADMIN_THIRD_PARTY`
+     (`Medium / Warn`) с перечнем пакетов; только системные или 0 ->
+     `AND_DEVICE_ADMIN_NONE_OR_SYSTEM` (`Informational / Pass`).
+   - Unit-тест: `partitions_system_and_third_party_device_admins`.
+
+4. RU-локализация (`src/shared/i18n/findingLocalizerAndroidV6.ts`):
+   - Добавлены RU-переводы для `AND_SIDELOADED_APPS_DETECTED`,
+     `AND_NO_SIDELOADED_APPS`, `AND_DEVICE_ADMIN_THIRD_PARTY`,
+     `AND_DEVICE_ADMIN_NONE_OR_SYSTEM` (`AND_PRIVATE_DNS_*` уже локализованы в
+     `findingLocalizer.ts`).
+
+Результаты проверок (НАРЯД #7):
+- TypeScript + Vite (`npx tsc --noEmit && npm run build`):                 PASS (0 ошибок, 1619 модулей)
+- Android Kotlin compile (`:app:compileUniversalReleaseKotlin`):           PASS (BUILD SUCCESSFUL)
+- Rust unit tests (`cargo test --lib`):                                    PASS (94 / 94 unit)
+- Rust Clippy (`cargo clippy --all-targets -- -D warnings`):               PASS (0 предупреждений)
+- Android Rust check (`cargo check --target aarch64-linux-android --lib`): PASS (0 ошибок)
+================================================================================

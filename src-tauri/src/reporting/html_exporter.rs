@@ -374,6 +374,7 @@ mod tests {
                 info_count: 0,
                 passed_count: 0,
                 inconclusive_count: 0,
+                accepted_count: 0,
             },
             modules: vec![ModuleResult {
                 module: ModuleId::Startup,

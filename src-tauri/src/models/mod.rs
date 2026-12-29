@@ -99,6 +99,8 @@ pub struct ScoreBreakdown {
     pub info_count: u32,
     pub passed_count: u32,
     pub inconclusive_count: u32,
+    #[serde(default)]
+    pub accepted_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +161,10 @@ fn default_ui_scale() -> String {
     "standard".to_string()
 }
 
+fn default_audit_profile() -> String {
+    "home".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -173,6 +179,8 @@ pub struct AppPreferences {
     pub theme_mode: String,
     #[serde(default = "default_ui_scale")]
     pub ui_scale: String,
+    #[serde(default = "default_audit_profile")]
+    pub audit_profile: String,
 }
 
 impl Default for AppPreferences {
@@ -185,8 +193,19 @@ impl Default for AppPreferences {
             theme_concept: default_theme_concept(),
             theme_mode: default_theme_mode(),
             ui_scale: default_ui_scale(),
+            audit_profile: default_audit_profile(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedRisk {
+    pub id: String,
+    pub rule_id: String,
+    pub component: String,
+    pub reason: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

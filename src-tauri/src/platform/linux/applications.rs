@@ -24,9 +24,43 @@ impl AuditCheck for ApplicationsAudit {
         let mut findings = Vec::new();
         let mut limitations = Vec::new();
 
-        // 1. Inspect APT software sources (/etc/apt/sources.list + /etc/apt/sources.list.d/*.list & *.sources)
-        let apt_sources = collect_apt_sources();
-        evaluate_apt_sources(&apt_sources, &mut findings);
+        let mut repo_summary_parts: Vec<String> = Vec::new();
+
+        // 1a. Inspect APT software sources (Debian / Ubuntu)
+        if Path::new("/etc/apt").is_dir() {
+            let apt_sources = collect_apt_sources();
+            evaluate_apt_sources(&apt_sources, &mut findings);
+            let third_party = apt_sources.iter().filter(|s| !s.is_official).count();
+            repo_summary_parts.push(format!(
+                "{} APT source(s) ({} third-party)",
+                apt_sources.len(),
+                third_party
+            ));
+        }
+
+        // 1b. Inspect RPM / DNF / YUM & Zypper repositories (Fedora / RHEL / openSUSE)
+        let rpm_repos = collect_rpm_repos();
+        if !rpm_repos.is_empty() {
+            evaluate_rpm_repos(&rpm_repos, &mut findings);
+            let third_party = rpm_repos.iter().filter(|r| !r.is_official).count();
+            repo_summary_parts.push(format!(
+                "{} RPM/Zypper repo(s) ({} third-party)",
+                rpm_repos.len(),
+                third_party
+            ));
+        }
+
+        // 1c. Inspect Pacman repositories (Arch / Manjaro / EndeavourOS / CachyOS)
+        if let Ok(pacman_content) = fs::read_to_string("/etc/pacman.conf") {
+            let pacman_audit = parse_pacman_conf(&pacman_content);
+            if !pacman_audit.repos.is_empty() || !pacman_audit.unsigned_sections.is_empty() {
+                evaluate_pacman_conf(&pacman_audit, &mut findings);
+                repo_summary_parts.push(format!(
+                    "{} Pacman repo(s)",
+                    pacman_audit.repos.len()
+                ));
+            }
+        }
 
         // 2. Inspect Snap confinement (devmode / classic vs strict)
         let mut snap_count = 0_usize;
@@ -85,13 +119,13 @@ impl AuditCheck for ApplicationsAudit {
             ModuleExecutionStatus::Partial
         };
 
-        let third_party_count = apt_sources.iter().filter(|s| !s.is_official).count();
+        let repos_desc = if repo_summary_parts.is_empty() {
+            "0 repository configs".to_string()
+        } else {
+            repo_summary_parts.join(", ")
+        };
         let summary = format!(
-            "Checked {} APT source(s) ({} third-party), {} Snap package(s), {} Flatpak app(s).",
-            apt_sources.len(),
-            third_party_count,
-            snap_count,
-            flatpak_count
+            "Checked {repos_desc}, {snap_count} Snap package(s), {flatpak_count} Flatpak app(s)."
         );
 
         ModuleResult {
@@ -383,6 +417,406 @@ fn evaluate_apt_sources(sources: &[AptSourceEntry], findings: &mut Vec<Finding>)
             component: "apt-sources".to_string(),
             requires_elevation: false,
             params: json!({ "count": third_party.len() }),
+        });
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RpmRepoEntry {
+    pub file: String,
+    pub repo_id: String,
+    pub uri: String,
+    pub is_official: bool,
+    pub gpgcheck_disabled: bool,
+    pub uses_http: bool,
+}
+
+fn collect_rpm_repos() -> Vec<RpmRepoEntry> {
+    let mut entries = Vec::new();
+    let dirs = ["/etc/yum.repos.d", "/etc/zypp/repos.d"];
+
+    for dir in dirs {
+        let path = Path::new(dir);
+        let Ok(read_dir) = fs::read_dir(path) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = read_dir
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("repo"))
+            .collect();
+        files.sort();
+
+        for file_path in files {
+            let Ok(content) = fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let label = file_path.display().to_string();
+            entries.extend(parse_rpm_repo_file(&content, &label));
+        }
+    }
+
+    entries
+}
+
+pub(crate) fn is_official_rpm_or_suse_uri(uri: &str) -> bool {
+    let lower = uri.to_lowercase();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower)
+        .split('/')
+        .next()
+        .unwrap_or("");
+
+    host.ends_with(".fedoraproject.org")
+        || host == "fedoraproject.org"
+        || host.ends_with(".redhat.com")
+        || host.ends_with(".rockylinux.org")
+        || host.ends_with(".almalinux.org")
+        || host.ends_with(".centos.org")
+        || host.ends_with(".opensuse.org")
+        || host.ends_with(".suse.com")
+        || host.ends_with(".oracle.com")
+}
+
+pub(crate) fn parse_rpm_repo_file(content: &str, file_label: &str) -> Vec<RpmRepoEntry> {
+    let mut out = Vec::new();
+    let mut current_id: Option<String> = None;
+    let mut enabled = true;
+    let mut gpgcheck_disabled = false;
+    let mut uri: Option<String> = None;
+
+    let flush = |out: &mut Vec<RpmRepoEntry>,
+                 current_id: &mut Option<String>,
+                 enabled: bool,
+                 gpgcheck_disabled: bool,
+                 uri: &mut Option<String>| {
+        if let Some(repo_id) = current_id.take() {
+            let repo_uri = uri.take().unwrap_or_default();
+            if enabled {
+                let uses_http = repo_uri.to_lowercase().starts_with("http://");
+                let is_official = !repo_uri.is_empty() && is_official_rpm_or_suse_uri(&repo_uri);
+                out.push(RpmRepoEntry {
+                    file: file_label.to_string(),
+                    repo_id,
+                    uri: repo_uri,
+                    is_official,
+                    gpgcheck_disabled,
+                    uses_http,
+                });
+            }
+        } else {
+            *uri = None;
+        }
+    };
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            flush(&mut out, &mut current_id, enabled, gpgcheck_disabled, &mut uri);
+            current_id = Some(line[1..line.len() - 1].trim().to_string());
+            enabled = true;
+            gpgcheck_disabled = false;
+            continue;
+        }
+        if current_id.is_none() {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_lowercase();
+        let val = v.trim();
+        match key.as_str() {
+            "enabled" => {
+                if matches!(val.to_lowercase().as_str(), "0" | "false" | "no") {
+                    enabled = false;
+                }
+            }
+            "gpgcheck" | "pkg_gpgcheck" => {
+                if matches!(val.to_lowercase().as_str(), "0" | "false" | "no") {
+                    gpgcheck_disabled = true;
+                }
+            }
+            "baseurl" | "metalink" | "mirrorlist"
+                if uri.is_none()
+                    && (val.starts_with("http://") || val.starts_with("https://")) =>
+            {
+                uri = Some(val.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    flush(&mut out, &mut current_id, enabled, gpgcheck_disabled, &mut uri);
+    out
+}
+
+fn evaluate_rpm_repos(repos: &[RpmRepoEntry], findings: &mut Vec<Finding>) {
+    let unsigned: Vec<&RpmRepoEntry> = repos.iter().filter(|r| r.gpgcheck_disabled).collect();
+    if !unsigned.is_empty() {
+        let evidence = unsigned
+            .iter()
+            .map(|r| format!("{} [{}] -> {} (gpgcheck=0)", r.file, r.repo_id, r.uri))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let repo_ids: Vec<&str> = unsigned.iter().map(|r| r.repo_id.as_str()).collect();
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_RPM_GPGCHECK_DISABLED".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::High,
+            status: FindingStatus::Fail,
+            title: format!(
+                "{} enabled RPM/Zypper repository(s) have GPG signature checking disabled (gpgcheck=0)",
+                unsigned.len()
+            ),
+            description: "One or more enabled repositories set `gpgcheck=0`, allowing unsigned or tampered RPM packages to be installed without signature verification.".to_string(),
+            technical_evidence: evidence,
+            potential_impact: "A compromised mirror or man-in-the-middle attacker could deliver malicious packages installed with root privileges.".to_string(),
+            recommended_action: "Set `gpgcheck=1` and configure a valid `gpgkey=` for every enabled repository, or disable untrusted `.repo` files.".to_string(),
+            component: "rpm-repos".to_string(),
+            requires_elevation: false,
+            params: json!({ "count": unsigned.len(), "repos": repo_ids }),
+        });
+    }
+
+    let insecure_http: Vec<&RpmRepoEntry> = repos
+        .iter()
+        .filter(|r| !r.is_official && r.uses_http)
+        .collect();
+    if !insecure_http.is_empty() {
+        let evidence = insecure_http
+            .iter()
+            .map(|r| format!("{} [{}] -> {}", r.file, r.repo_id, r.uri))
+            .collect::<Vec<_>>()
+            .join("\n");
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_RPM_INSECURE_HTTP_REPO".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::Medium,
+            status: FindingStatus::Warn,
+            title: format!(
+                "{} third-party RPM/Zypper repository(s) use unencrypted HTTP",
+                insecure_http.len()
+            ),
+            description: "Enabled third-party RPM/Zypper repositories are configured with `http://` instead of `https://`.".to_string(),
+            technical_evidence: evidence,
+            potential_impact: "Package metadata and download traffic are exposed on the network to observation or downgrade attacks.".to_string(),
+            recommended_action: "Switch repository URLs to `https://` whenever supported by the vendor.".to_string(),
+            component: "rpm-repos".to_string(),
+            requires_elevation: false,
+            params: json!({ "count": insecure_http.len() }),
+        });
+    }
+
+    let third_party: Vec<&RpmRepoEntry> = repos.iter().filter(|r| !r.is_official).collect();
+    if third_party.is_empty() {
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_RPM_REPOS_OK".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::Informational,
+            status: FindingStatus::Pass,
+            title: format!(
+                "All {} enabled RPM/Zypper repository(s) are official",
+                repos.len()
+            ),
+            description: "Only official distribution repositories were found enabled in `/etc/yum.repos.d/` or `/etc/zypp/repos.d/`.".to_string(),
+            technical_evidence: repos
+                .iter()
+                .map(|r| format!("[{}] -> {}", r.repo_id, r.uri))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            potential_impact: "Minimizes third-party software supply-chain exposure during system updates.".to_string(),
+            recommended_action: "No action required.".to_string(),
+            component: "rpm-repos".to_string(),
+            requires_elevation: false,
+            params: json!({ "officialCount": repos.len() }),
+        });
+    } else {
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_RPM_THIRD_PARTY_REPOS".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::Informational,
+            status: FindingStatus::Pass,
+            title: format!(
+                "{} third-party RPM/Zypper repository(s) enabled",
+                third_party.len()
+            ),
+            description: "Third-party RPM repositories can execute package scriptlets as root during updates. Keep only vendors you actively trust.".to_string(),
+            technical_evidence: third_party
+                .iter()
+                .map(|r| format!("{} [{}] -> {}", r.file, r.repo_id, r.uri))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            potential_impact: "Each external repository expands your software supply-chain trust boundary.".to_string(),
+            recommended_action: "Periodically review enabled `.repo` files and disable repositories you no longer use.".to_string(),
+            component: "rpm-repos".to_string(),
+            requires_elevation: false,
+            params: json!({ "count": third_party.len() }),
+        });
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct PacmanConfAudit {
+    pub repos: Vec<String>,
+    pub third_party_repos: Vec<String>,
+    pub unsigned_sections: Vec<String>,
+    pub http_servers: Vec<String>,
+}
+
+pub(crate) fn parse_pacman_conf(content: &str) -> PacmanConfAudit {
+    let mut audit = PacmanConfAudit::default();
+    let mut current_section: Option<String> = None;
+
+    for raw in content.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            let section = line[1..line.len() - 1].trim().to_string();
+            if !section.eq_ignore_ascii_case("options") {
+                audit.repos.push(section.clone());
+                if !is_official_arch_repo(&section) {
+                    audit.third_party_repos.push(section.clone());
+                }
+            }
+            current_section = Some(section);
+            continue;
+        }
+
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        let sec_label = current_section.as_deref().unwrap_or("options");
+
+        if key.eq_ignore_ascii_case("SigLevel") {
+            let disables_sig = val.split_whitespace().any(|tok| {
+                tok.eq_ignore_ascii_case("Never") || tok.eq_ignore_ascii_case("PackageNever")
+            });
+            if disables_sig {
+                audit
+                    .unsigned_sections
+                    .push(format!("[{sec_label}] SigLevel = {val}"));
+            }
+        } else if key.eq_ignore_ascii_case("Server") && val.to_lowercase().starts_with("http://") {
+            audit.http_servers.push(format!("[{sec_label}] {val}"));
+        }
+    }
+
+    audit
+}
+
+fn is_official_arch_repo(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "core"
+            | "extra"
+            | "multilib"
+            | "community"
+            | "core-testing"
+            | "extra-testing"
+            | "multilib-testing"
+            | "endeavouros"
+            | "cachyos"
+            | "cachyos-v3"
+            | "cachyos-v4"
+            | "cachyos-core-v3"
+            | "cachyos-extra-v3"
+            | "cachyos-core-v4"
+            | "cachyos-extra-v4"
+            | "garuda"
+            | "manjaro"
+    )
+}
+
+fn evaluate_pacman_conf(audit: &PacmanConfAudit, findings: &mut Vec<Finding>) {
+    if !audit.unsigned_sections.is_empty() {
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_PACMAN_SIGLEVEL_NEVER".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::High,
+            status: FindingStatus::Fail,
+            title: format!(
+                "{} section(s) in /etc/pacman.conf disable package signature verification (SigLevel = Never)",
+                audit.unsigned_sections.len()
+            ),
+            description: "One or more sections in `/etc/pacman.conf` set `SigLevel = Never` (or `PackageNever`), disabling cryptographic package signature checks.".to_string(),
+            technical_evidence: audit.unsigned_sections.join("\n"),
+            potential_impact: "A compromised mirror or attacker could deliver tampered packages installed with root privileges.".to_string(),
+            recommended_action: "Restore `SigLevel = Required DatabaseOptional` in `[options]` and avoid `SigLevel = Never` on repositories.".to_string(),
+            component: "pacman".to_string(),
+            requires_elevation: false,
+            params: json!({
+                "count": audit.unsigned_sections.len(),
+                "sections": audit.unsigned_sections
+            }),
+        });
+    }
+
+    if !audit.http_servers.is_empty() {
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_PACMAN_INSECURE_HTTP_REPO".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::Medium,
+            status: FindingStatus::Warn,
+            title: format!(
+                "{} repository server(s) in /etc/pacman.conf use unencrypted HTTP",
+                audit.http_servers.len()
+            ),
+            description: "Direct `Server = http://...` entries were found in `/etc/pacman.conf`.".to_string(),
+            technical_evidence: audit.http_servers.join("\n"),
+            potential_impact: "Package downloads over plain HTTP expose metadata and traffic to network interception.".to_string(),
+            recommended_action: "Switch direct repository servers to `https://` mirrors where available.".to_string(),
+            component: "pacman".to_string(),
+            requires_elevation: false,
+            params: json!({ "count": audit.http_servers.len() }),
+        });
+    }
+
+    if audit.unsigned_sections.is_empty() && !audit.repos.is_empty() {
+        findings.push(Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "APPS_PACMAN_REPOS_OK".to_string(),
+            module: ModuleId::Applications,
+            severity: Severity::Informational,
+            status: FindingStatus::Pass,
+            title: format!(
+                "Pacman configuration checks passed ({} repository(s), {} third-party)",
+                audit.repos.len(),
+                audit.third_party_repos.len()
+            ),
+            description: "No `SigLevel = Never` directives were found in `/etc/pacman.conf`.".to_string(),
+            technical_evidence: format!(
+                "Enabled repos: {}\nThird-party repos: {}",
+                audit.repos.join(", "),
+                if audit.third_party_repos.is_empty() {
+                    "none".to_string()
+                } else {
+                    audit.third_party_repos.join(", ")
+                }
+            ),
+            potential_impact: "Pacman package signature verification remains enforced.".to_string(),
+            recommended_action: "Keep `archlinux-keyring` updated and periodically review third-party repos in `/etc/pacman.conf`.".to_string(),
+            component: "pacman".to_string(),
+            requires_elevation: false,
+            params: json!({
+                "repoCount": audit.repos.len(),
+                "thirdPartyCount": audit.third_party_repos.len()
+            }),
         });
     }
 }
@@ -758,5 +1192,64 @@ filesystems=home;host:ro;
         assert!(perms.high_scope.iter().any(|p| p.contains("session-bus")));
         assert!(perms.medium_scope.iter().any(|p| p.contains("home")));
         assert!(perms.medium_scope.iter().any(|p| p.contains("devices=all")));
+    }
+
+    #[test]
+    fn parses_rpm_and_zypper_repo_files() {
+        let sample = "\
+[fedora]
+name=Fedora 42 - x86_64
+metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-42&arch=x86_64
+enabled=1
+gpgcheck=1
+
+[insecure-third-party]
+name=Custom Repo
+baseurl=http://repo.example.com/rpm/
+enabled=1
+gpgcheck=0
+
+[disabled-repo]
+name=Disabled Repo
+baseurl=http://disabled.example.com/rpm/
+enabled=0
+gpgcheck=0
+";
+        let repos = parse_rpm_repo_file(sample, "/etc/yum.repos.d/test.repo");
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].repo_id, "fedora");
+        assert!(repos[0].is_official);
+        assert!(!repos[0].gpgcheck_disabled);
+        assert!(!repos[0].uses_http);
+
+        assert_eq!(repos[1].repo_id, "insecure-third-party");
+        assert!(!repos[1].is_official);
+        assert!(repos[1].gpgcheck_disabled);
+        assert!(repos[1].uses_http);
+    }
+
+    #[test]
+    fn parses_pacman_conf_siglevel_and_repos() {
+        let sample = "\
+[options]
+HoldPkg = pacman glibc
+SigLevel = Required DatabaseOptional
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[custom-unsafe]
+SigLevel = Never
+Server = http://mirror.example.org/arch/$arch
+";
+        let audit = parse_pacman_conf(sample);
+        assert_eq!(audit.repos, vec!["core", "extra", "custom-unsafe"]);
+        assert_eq!(audit.third_party_repos, vec!["custom-unsafe"]);
+        assert_eq!(audit.unsigned_sections.len(), 1);
+        assert!(audit.unsigned_sections[0].contains("[custom-unsafe]"));
+        assert_eq!(audit.http_servers.len(), 1);
     }
 }

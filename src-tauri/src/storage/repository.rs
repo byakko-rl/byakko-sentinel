@@ -1,8 +1,9 @@
+use crate::engine::scoring::{apply_accepted_risks, calculate_score_with_profile};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AppPreferences, AuditRun, AuditSummary, Finding, FindingStatus, ModuleExecutionStatus,
-    ModuleId, ModuleResult, ReportExportRecord, ReportFormat, ScoreBreakdown, Severity,
-    StorageStats, SystemInfo,
+    AcceptedRisk, AppPreferences, AuditRun, AuditSummary, Finding, FindingStatus,
+    ModuleExecutionStatus, ModuleId, ModuleResult, ReportExportRecord, ReportFormat,
+    ScoreBreakdown, Severity, StorageStats, SystemInfo,
 };
 use crate::storage::{migrations::LATEST_SCHEMA_VERSION, Database};
 use rusqlite::{params, OptionalExtension};
@@ -19,6 +20,7 @@ pub const SUPPORTED_THEME_CONCEPTS: &[&str] = &[
 ];
 pub const SUPPORTED_THEME_MODES: &[&str] = &["dark", "light"];
 pub const SUPPORTED_UI_SCALES: &[&str] = &["compact", "standard", "comfortable", "large"];
+pub const SUPPORTED_AUDIT_PROFILES: &[&str] = &["home", "public_wifi", "developer"];
 
 impl Database {
     pub fn get_preferences(&self) -> AppResult<AppPreferences> {
@@ -64,6 +66,9 @@ impl Database {
                     "ui_scale" if SUPPORTED_UI_SCALES.contains(&value.as_str()) => {
                         prefs.ui_scale = value;
                     }
+                    "audit_profile" if SUPPORTED_AUDIT_PROFILES.contains(&value.as_str()) => {
+                        prefs.audit_profile = value;
+                    }
                     _ => {}
                 }
             }
@@ -96,6 +101,7 @@ impl Database {
                 ("theme_concept", prefs.theme_concept.clone()),
                 ("theme_mode", prefs.theme_mode.clone()),
                 ("ui_scale", prefs.ui_scale.clone()),
+                ("audit_profile", prefs.audit_profile.clone()),
             ];
 
             for (key, value) in entries {
@@ -598,6 +604,159 @@ impl Database {
             Ok(list)
         })
     }
+
+    pub fn list_accepted_risks(&self) -> AppResult<Vec<AcceptedRisk>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, rule_id, component, reason, created_at
+                 FROM accepted_risks
+                 ORDER BY created_at DESC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(AcceptedRisk {
+                    id: row.get(0)?,
+                    rule_id: row.get(1)?,
+                    component: row.get(2)?,
+                    reason: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })?;
+            let mut list = Vec::new();
+            for r in rows {
+                list.push(r?);
+            }
+            Ok(list)
+        })
+    }
+
+    pub fn upsert_accepted_risk(
+        &self,
+        rule_id: &str,
+        component: &str,
+        reason: &str,
+    ) -> AppResult<AcceptedRisk> {
+        let rule_id = rule_id.trim();
+        let component = component.trim();
+        let reason = reason.trim();
+        if rule_id.is_empty() || rule_id.len() > 128 {
+            return Err(AppError::Validation("Invalid rule_id".to_string()));
+        }
+        if component.len() > 256 {
+            return Err(AppError::Validation("Component name is too long".to_string()));
+        }
+        if reason.len() > 500 {
+            return Err(AppError::Validation(
+                "Acceptance reason must be at most 500 characters".to_string(),
+            ));
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO accepted_risks (id, rule_id, component, reason, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(rule_id, component) DO UPDATE SET
+                    reason = excluded.reason,
+                    created_at = excluded.created_at",
+                params![id, rule_id, component, reason, now],
+            )?;
+            let saved = conn.query_row(
+                "SELECT id, rule_id, component, reason, created_at
+                 FROM accepted_risks
+                 WHERE rule_id = ?1 AND component = ?2",
+                params![rule_id, component],
+                |row| {
+                    Ok(AcceptedRisk {
+                        id: row.get(0)?,
+                        rule_id: row.get(1)?,
+                        component: row.get(2)?,
+                        reason: row.get(3)?,
+                        created_at: row.get(4)?,
+                    })
+                },
+            )?;
+            Ok(saved)
+        })
+    }
+
+    pub fn remove_accepted_risk(&self, rule_id: &str, component: &str) -> AppResult<bool> {
+        let rule_id = rule_id.trim();
+        let component = component.trim();
+        if rule_id.is_empty() {
+            return Err(AppError::Validation("rule_id cannot be empty".to_string()));
+        }
+        self.with_conn(|conn| {
+            let deleted = conn.execute(
+                "DELETE FROM accepted_risks WHERE rule_id = ?1 AND component = ?2",
+                params![rule_id, component],
+            )?;
+            Ok(deleted > 0)
+        })
+    }
+
+    /// Re-applies accepted risk metadata and recalculates score/counters for an existing
+    /// audit run under the active audit profile without ever altering `technical_evidence`.
+    pub fn recalculate_audit_with_context(
+        &self,
+        audit_id: &str,
+        profile: &str,
+        accepted_risks: &[AcceptedRisk],
+    ) -> AppResult<Option<AuditRun>> {
+        let Some(mut audit) = self.get_audit_run(audit_id)? else {
+            return Ok(None);
+        };
+
+        apply_accepted_risks(&mut audit.modules, accepted_risks);
+        audit.score = calculate_score_with_profile(&audit.modules, profile);
+        let score_json = serde_json::to_string(&audit.score)?;
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "UPDATE audit_runs
+                 SET score = ?1,
+                     coverage_percent = ?2,
+                     critical_count = ?3,
+                     high_count = ?4,
+                     medium_count = ?5,
+                     low_count = ?6,
+                     info_count = ?7,
+                     passed_count = ?8,
+                     inconclusive_count = ?9,
+                     score_json = ?10
+                 WHERE id = ?11",
+                params![
+                    audit.score.score.map(i64::from),
+                    i64::from(audit.score.coverage_percent),
+                    i64::from(audit.score.critical_count),
+                    i64::from(audit.score.high_count),
+                    i64::from(audit.score.medium_count),
+                    i64::from(audit.score.low_count),
+                    i64::from(audit.score.info_count),
+                    i64::from(audit.score.passed_count),
+                    i64::from(audit.score.inconclusive_count),
+                    score_json,
+                    audit.id,
+                ],
+            )?;
+
+            for module in &audit.modules {
+                for finding in &module.findings {
+                    let params_json = serde_json::to_string(&finding.params)?;
+                    tx.execute(
+                        "UPDATE findings SET params_json = ?1 WHERE id = ?2 AND audit_id = ?3",
+                        params![params_json, finding.id, audit.id],
+                    )?;
+                }
+            }
+
+            tx.commit()?;
+            Ok(())
+        })?;
+
+        Ok(Some(audit))
+    }
 }
 
 pub fn validate_preferences(prefs: &AppPreferences) -> AppResult<()> {
@@ -632,6 +791,13 @@ pub fn validate_preferences(prefs: &AppPreferences) -> AppResult<()> {
             "Unsupported ui_scale '{}'. Allowed values: {}",
             prefs.ui_scale,
             SUPPORTED_UI_SCALES.join(", ")
+        )));
+    }
+    if !SUPPORTED_AUDIT_PROFILES.contains(&prefs.audit_profile.as_str()) {
+        return Err(AppError::Validation(format!(
+            "Unsupported audit_profile '{}'. Allowed values: {}",
+            prefs.audit_profile,
+            SUPPORTED_AUDIT_PROFILES.join(", ")
         )));
     }
     Ok(())
@@ -671,6 +837,7 @@ mod tests {
             theme_concept: "arctic-neutral".to_string(),
             theme_mode: "light".to_string(),
             ui_scale: "comfortable".to_string(),
+            audit_profile: "developer".to_string(),
         };
 
         db.update_preferences(&updated)
@@ -781,6 +948,7 @@ mod tests {
                 info_count: 0,
                 passed_count: 1,
                 inconclusive_count: 0,
+                accepted_count: 0,
             },
             modules: vec![ModuleResult {
                 module: ModuleId::Firewall,
@@ -835,5 +1003,32 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn persists_audit_profile_and_accepted_risks_with_recalculation() {
+        let (_dir, db) = test_db();
+        let mut prefs = db.get_preferences().expect("prefs");
+        assert_eq!(prefs.audit_profile, "home");
+
+        prefs.audit_profile = "public_wifi".to_string();
+        db.update_preferences(&prefs).expect("save profile");
+        assert_eq!(db.get_preferences().expect("reload").audit_profile, "public_wifi");
+
+        let mut bad_prefs = prefs.clone();
+        bad_prefs.audit_profile = "invalid_profile".to_string();
+        assert!(db.update_preferences(&bad_prefs).is_err());
+
+        let saved = db
+            .upsert_accepted_risk("FIREWALL_UFW_DISABLED", "ufw", "Lab test VM")
+            .expect("upsert risk");
+        assert_eq!(saved.rule_id, "FIREWALL_UFW_DISABLED");
+        assert_eq!(saved.reason, "Lab test VM");
+        assert_eq!(db.list_accepted_risks().expect("list risks").len(), 1);
+
+        assert!(db
+            .remove_accepted_risk("FIREWALL_UFW_DISABLED", "ufw")
+            .expect("remove risk"));
+        assert!(db.list_accepted_risks().expect("list empty").is_empty());
     }
 }

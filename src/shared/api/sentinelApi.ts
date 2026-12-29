@@ -3,6 +3,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import type {
+  AcceptedRisk,
   AppInfo,
   AppPreferences,
   AuditComparison,
@@ -394,4 +395,38 @@ export async function exportDiagnosticsLog(
 
 export async function clearDiagnosticsLog(): Promise<void> {
   return invoke<void>("clear_diagnostics_log");
+}
+
+export async function listAcceptedRisks(): Promise<AcceptedRisk[]> {
+  return invoke<AcceptedRisk[]>("list_accepted_risks");
+}
+
+export async function acceptFindingRisk(
+  auditId: string | undefined,
+  ruleId: string,
+  component: string,
+  reason: string,
+): Promise<AuditRun | null> {
+  return invoke<AuditRun | null>("accept_finding_risk", {
+    auditId: auditId ?? null,
+    ruleId,
+    component,
+    reason,
+  });
+}
+
+export async function revokeFindingRisk(
+  auditId: string | undefined,
+  ruleId: string,
+  component: string,
+): Promise<AuditRun | null> {
+  return invoke<AuditRun | null>("revoke_finding_risk", {
+    auditId: auditId ?? null,
+    ruleId,
+    component,
+  });
+}
+
+export async function recalculateLatestAudit(): Promise<AuditRun | null> {
+  return invoke<AuditRun | null>("recalculate_latest_audit");
 }

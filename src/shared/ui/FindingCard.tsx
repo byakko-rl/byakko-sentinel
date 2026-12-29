@@ -5,8 +5,15 @@ import {
   ChevronRight,
   Copy,
   Lock,
+  RotateCcw,
+  ShieldOff,
   Terminal,
 } from "lucide-react";
+import {
+  acceptFindingRisk,
+  isTauriRuntime,
+  revokeFindingRisk,
+} from "@/shared/api/sentinelApi";
 import { useI18n } from "@/shared/i18n";
 import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type { AuditRun, Finding } from "@/shared/types";
@@ -41,6 +48,58 @@ export function FindingCard({
   const [optimisticOptionId, setOptimisticOptionId] = useState<string | null>(
     null,
   );
+  const [acceptOpen, setAcceptOpen] = useState(false);
+  const [acceptReason, setAcceptReason] = useState("");
+  const [riskBusy, setRiskBusy] = useState(false);
+
+  const acceptedRiskRaw = finding.params?.acceptedRisk;
+  const acceptedRisk =
+    acceptedRiskRaw &&
+    typeof acceptedRiskRaw === "object" &&
+    (acceptedRiskRaw as { accepted?: unknown }).accepted === true
+      ? {
+          reason:
+            typeof (acceptedRiskRaw as { reason?: unknown }).reason === "string"
+              ? ((acceptedRiskRaw as { reason: string }).reason ?? "")
+              : "",
+        }
+      : null;
+
+  const canAcceptRisk =
+    isTauriRuntime() &&
+    (finding.status === "fail" || finding.status === "warn") &&
+    !acceptedRisk;
+
+  async function handleConfirmAcceptRisk() {
+    setRiskBusy(true);
+    try {
+      const updated = await acceptFindingRisk(
+        auditId,
+        finding.ruleId,
+        finding.component,
+        acceptReason.trim(),
+      );
+      setAcceptOpen(false);
+      setAcceptReason("");
+      if (updated) onAuditUpdated?.(updated);
+    } finally {
+      setRiskBusy(false);
+    }
+  }
+
+  async function handleRevokeRisk() {
+    setRiskBusy(true);
+    try {
+      const updated = await revokeFindingRisk(
+        auditId,
+        finding.ruleId,
+        finding.component,
+      );
+      if (updated) onAuditUpdated?.(updated);
+    } finally {
+      setRiskBusy(false);
+    }
+  }
 
   useEffect(() => {
     setOptimisticOptionId(null);
@@ -71,7 +130,7 @@ export function FindingCard({
   }
 
   return (
-    <Card className={compact ? "p-3.5" : "p-4"}>
+    <Card className={`${compact ? "p-3.5" : "p-4"} ${acceptedRisk ? "opacity-80" : ""}`}>
       <div
         role={compact ? "button" : undefined}
         tabIndex={compact ? 0 : undefined}
@@ -95,7 +154,9 @@ export function FindingCard({
             <Badge tone={severityTone(finding.severity)}>
               {t(`severity.${finding.severity}`)}
             </Badge>
-            {manualCheck ? (
+            {acceptedRisk ? (
+              <Badge tone="neutral">{t("findings.acceptedBadge")}</Badge>
+            ) : manualCheck ? (
               <Badge tone={manualCheck.badgeTone}>
                 {manualCheck.shortBadge}
               </Badge>
@@ -196,26 +257,93 @@ export function FindingCard({
             </span>
           </button>
 
-          {evidenceOpen && (
-            <button
-              type="button"
-              onClick={() => void handleCopyEvidence()}
-              className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] transition-colors cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3 w-3 text-[var(--byakko-success)]" />
-                  <span>{t("common.copied")}</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3 w-3" />
-                  <span>{t("common.copy")}</span>
-                </>
-              )}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {canAcceptRisk && !acceptOpen && (
+              <button
+                type="button"
+                disabled={riskBusy}
+                onClick={() => setAcceptOpen(true)}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] transition-colors cursor-pointer"
+              >
+                <ShieldOff className="h-3 w-3" />
+                <span>{t("findings.acceptRiskButton")}</span>
+              </button>
+            )}
+            {acceptedRisk && isTauriRuntime() && (
+              <button
+                type="button"
+                disabled={riskBusy}
+                onClick={() => void handleRevokeRisk()}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{t("findings.revokeRiskButton")}</span>
+              </button>
+            )}
+            {evidenceOpen && (
+              <button
+                type="button"
+                onClick={() => void handleCopyEvidence()}
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-0.5 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] transition-colors cursor-pointer"
+              >
+                {copied ? (
+                  <>
+                    <Check className="h-3 w-3 text-[var(--byakko-success)]" />
+                    <span>{t("common.copied")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{t("common.copy")}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
+
+        {acceptedRisk && acceptedRisk.reason && (
+          <div className="mt-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--byakko-text-secondary)]">
+            <span className="font-semibold text-[var(--byakko-text-muted)]">
+              {t("findings.acceptedReasonLabel")}:{" "}
+            </span>
+            {acceptedRisk.reason}
+          </div>
+        )}
+
+        {acceptOpen && (
+          <div className="mt-2 flex flex-col gap-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-2.5 sm:flex-row sm:items-center">
+            <input
+              type="text"
+              maxLength={500}
+              value={acceptReason}
+              onChange={(e) => setAcceptReason(e.target.value)}
+              placeholder={t("findings.acceptRiskPlaceholder")}
+              className="flex-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] focus:border-[var(--byakko-accent)] focus:outline-none"
+            />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={riskBusy}
+                onClick={() => void handleConfirmAcceptRisk()}
+                className="rounded-[4px] bg-[var(--byakko-accent)] px-2.5 py-1 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                {t("findings.acceptRiskSave")}
+              </button>
+              <button
+                type="button"
+                disabled={riskBusy}
+                onClick={() => {
+                  setAcceptOpen(false);
+                  setAcceptReason("");
+                }}
+                className="rounded-[4px] border border-[var(--byakko-border)] px-2.5 py-1 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+              >
+                {t("findings.acceptRiskCancel")}
+              </button>
+            </div>
+          </div>
+        )}
 
         {evidenceOpen && (
           <pre className="mt-2 max-h-60 overflow-auto rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-code-bg)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--byakko-text-primary)] whitespace-pre-wrap break-words">

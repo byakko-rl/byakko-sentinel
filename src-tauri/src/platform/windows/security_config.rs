@@ -423,8 +423,145 @@ impl AuditCheck for SecurityConfigAudit {
             }
         }
 
+        // 6. HVCI (Memory Integrity / Core Isolation)
+        match query_hvci_status() {
+            HvciState::Enabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_HVCI_ENABLED".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "Memory Integrity (HVCI / Core Isolation) is enabled".to_string(),
+                    description: "Hypervisor-protected Code Integrity (HVCI) is active, isolating kernel code integrity checks inside virtualization-based security.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Significantly hardens the Windows kernel against unsigned or malicious kernel-mode drivers and memory-injection exploits.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "hvci".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            HvciState::Disabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_HVCI_DISABLED".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Medium,
+                    status: FindingStatus::Warn,
+                    title: "Memory Integrity (HVCI / Core Isolation) is disabled".to_string(),
+                    description: "Hypervisor-protected Code Integrity (HVCI) is not running on this system.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Without HVCI, vulnerable or malicious kernel-mode drivers have a broader attack surface to inject code into the Windows kernel.".to_string(),
+                    recommended_action: "Enable Memory integrity in Windows Security -> Device security -> Core isolation details (after resolving any incompatible legacy drivers).".to_string(),
+                    component: "hvci".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            HvciState::Unknown => {
+                limitations.push(
+                    "Could not determine HVCI (Memory Integrity) state from Win32_DeviceGuard or registry."
+                        .to_string(),
+                );
+            }
+        }
+
+        // 7. TPM 2.0 (Trusted Platform Module)
+        match query_tpm_status() {
+            TpmState::Ready {
+                spec_version,
+                evidence,
+            } => {
+                let ver_label = spec_version.as_deref().unwrap_or("2.0");
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_TPM_READY".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: format!("TPM security module is present and ready ({ver_label})"),
+                    description: "A Trusted Platform Module (TPM) is present, enabled, and ready for hardware-backed key storage and BitLocker protection.".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: "Provides hardware root of trust for BitLocker keys, Windows Hello, and measured boot.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "tpm".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "specVersion": ver_label }),
+                });
+            }
+            TpmState::LegacyOrNotReady {
+                spec_version,
+                reason,
+                evidence,
+            } => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_TPM_NOT_READY".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Low,
+                    status: FindingStatus::Warn,
+                    title: "TPM is present but not ready or below version 2.0".to_string(),
+                    description: reason.clone(),
+                    technical_evidence: evidence,
+                    potential_impact: "Hardware-backed disk encryption (BitLocker) and modern credential isolation may be degraded or unavailable.".to_string(),
+                    recommended_action: "Verify TPM 2.0 (fTPM / PTT) status in UEFI/BIOS settings and Windows Security -> Device security -> Security processor details.".to_string(),
+                    component: "tpm".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "specVersion": spec_version.unwrap_or_else(|| "unknown".to_string()),
+                        "reason": reason
+                    }),
+                });
+            }
+            TpmState::NotPresent(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_TPM_NOT_PRESENT".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Low,
+                    status: FindingStatus::Warn,
+                    title: "TPM 2.0 hardware module was not detected".to_string(),
+                    description: "Windows reported `TpmPresent=False` (no active TPM hardware or firmware fTPM/PTT detected).".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Hardware-backed BitLocker keys, Windows Hello PIN protection, and measured boot are unavailable without TPM.".to_string(),
+                    recommended_action: "Check whether firmware TPM (AMD fTPM / Intel PTT) can be enabled in UEFI/BIOS settings.".to_string(),
+                    component: "tpm".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            TpmState::ElevationRequired(ev) => {
+                status = ModuleExecutionStatus::Partial;
+                limitations.push(
+                    "TPM status (`Get-Tpm` / `Win32_Tpm`) requires Administrator privileges."
+                        .to_string(),
+                );
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_TPM_ELEVATION_REQUIRED".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Inconclusive,
+                    title: "TPM 2.0 status requires Administrator privileges to verify".to_string(),
+                    description: "Standard user tokens cannot query `Get-Tpm` or `Win32_Tpm`.".to_string(),
+                    technical_evidence: format!("Process elevated: {is_admin}. {ev}"),
+                    potential_impact: "TPM 2.0 readiness cannot be confirmed without elevated inspection.".to_string(),
+                    recommended_action: "Run Deep Audit (Administrator) or run `Get-Tpm` in an elevated PowerShell window.".to_string(),
+                    component: "tpm".to_string(),
+                    requires_elevation: true,
+                    params: json!({}),
+                });
+            }
+            TpmState::Unavailable => {
+                limitations.push(
+                    "Could not query TPM status via `Get-Tpm` or `Win32_Tpm`.".to_string(),
+                );
+            }
+        }
+
         let summary = format!(
-            "Windows Defender, BitLocker, Secure Boot, SmartScreen, and LSA inspected. {} finding(s) recorded.",
+            "Windows Defender, BitLocker, Secure Boot, SmartScreen, LSA, HVCI, and TPM inspected. {} finding(s) recorded.",
             findings.len()
         );
 
@@ -712,6 +849,220 @@ fn query_reg_string(key: &str, value_name: &str) -> Option<String> {
     None
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HvciState {
+    Enabled(String),
+    Disabled(String),
+    Unknown,
+}
+
+fn query_hvci_status() -> HvciState {
+    let reg_enabled = query_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+        "Enabled",
+    );
+
+    let ps_script = "Get-CimInstance -ClassName Win32_DeviceGuard -Namespace root\\Microsoft\\Windows\\DeviceGuard -ErrorAction SilentlyContinue | Select-Object VirtualizationBasedSecurityStatus,SecurityServicesRunning,SecurityServicesConfigured | ConvertTo-Json -Compress";
+    let wmi_json = run_readonly_powershell(ps_script, Duration::from_secs(10))
+        .ok()
+        .filter(|o| o.success() && !o.stdout.trim().is_empty())
+        .map(|o| o.stdout);
+
+    if wmi_json.is_none() {
+        crate::diagnostics::log_info(
+            "win-sec",
+            "Win32_DeviceGuard returned no data; using HVCI registry fallback",
+        );
+    }
+
+    parse_hvci_state(wmi_json.as_deref(), reg_enabled)
+}
+
+/// Evaluates HVCI (Memory Integrity / Core Isolation) from `Win32_DeviceGuard` JSON
+/// and/or `HypervisorEnforcedCodeIntegrity\Enabled` registry DWORD.
+/// In `Win32_DeviceGuard`, service ID `2` represents Hypervisor-enforced Code Integrity (HVCI),
+/// and `VirtualizationBasedSecurityStatus == 2` means VBS is running.
+pub(crate) fn parse_hvci_state(
+    device_guard_json: Option<&str>,
+    reg_enabled: Option<u32>,
+) -> HvciState {
+    if let Some(raw) = device_guard_json.map(str::trim).filter(|s| !s.is_empty() && *s != "null") {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
+            let obj = match &val {
+                serde_json::Value::Array(arr) => arr.first(),
+                serde_json::Value::Object(_) => Some(&val),
+                _ => None,
+            };
+            if let Some(obj) = obj {
+                let vbs_status = obj
+                    .get("VirtualizationBasedSecurityStatus")
+                    .and_then(|v| v.as_u64());
+                let running = extract_u64_list(obj.get("SecurityServicesRunning"));
+                let configured = extract_u64_list(obj.get("SecurityServicesConfigured"));
+                let hvci_running = running.contains(&2);
+                let hvci_configured = configured.contains(&2);
+
+                let ev = format!(
+                    "Source: Win32_DeviceGuard\nVirtualizationBasedSecurityStatus={:?}\nSecurityServicesRunning={:?}\nSecurityServicesConfigured={:?}\nRegistry Enabled={:?}",
+                    vbs_status, running, configured, reg_enabled
+                );
+
+                if hvci_running && vbs_status != Some(0) {
+                    return HvciState::Enabled(ev);
+                }
+                if vbs_status.is_some() || !running.is_empty() || !configured.is_empty() {
+                    let note = if hvci_configured || reg_enabled == Some(1) {
+                        format!("{ev}\nNote: HVCI is configured but not currently running.")
+                    } else {
+                        ev
+                    };
+                    return HvciState::Disabled(note);
+                }
+            }
+        }
+    }
+
+    match reg_enabled {
+        Some(1) => HvciState::Enabled(
+            r"HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled = 1"
+                .to_string(),
+        ),
+        Some(0) => HvciState::Disabled(
+            r"HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled = 0"
+                .to_string(),
+        ),
+        _ => HvciState::Unknown,
+    }
+}
+
+fn extract_u64_list(val: Option<&serde_json::Value>) -> Vec<u64> {
+    match val {
+        Some(serde_json::Value::Array(arr)) => arr.iter().filter_map(|v| v.as_u64()).collect(),
+        Some(serde_json::Value::Number(n)) => n.as_u64().into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TpmState {
+    Ready {
+        spec_version: Option<String>,
+        evidence: String,
+    },
+    LegacyOrNotReady {
+        spec_version: Option<String>,
+        reason: String,
+        evidence: String,
+    },
+    NotPresent(String),
+    ElevationRequired(String),
+    Unavailable,
+}
+
+fn query_tpm_status() -> TpmState {
+    let ps_script = "$t = Get-Tpm -ErrorAction Stop; $w = Get-CimInstance -Namespace root/cimv2/Security/MicrosoftTpm -ClassName Win32_Tpm -ErrorAction SilentlyContinue; [PSCustomObject]@{ TpmPresent=$t.TpmPresent; TpmReady=$t.TpmReady; TpmEnabled=$t.TpmEnabled; TpmActivated=$t.TpmActivated; SpecVersion=$w.SpecVersion } | ConvertTo-Json -Compress";
+    let Ok(out) = run_readonly_powershell(ps_script, Duration::from_secs(10)) else {
+        crate::diagnostics::log_warn("win-sec", "PowerShell Get-Tpm failed to execute");
+        return TpmState::Unavailable;
+    };
+    parse_tpm_powershell_output(&out.stdout, &out.stderr, out.exit_code)
+}
+
+pub(crate) fn parse_tpm_powershell_output(
+    stdout: &str,
+    stderr: &str,
+    exit_code: Option<i32>,
+) -> TpmState {
+    let err_lower = stderr.to_lowercase();
+    if err_lower.contains("access is denied")
+        || err_lower.contains("0x80070005")
+        || err_lower.contains("unauthorizedaccess")
+        || err_lower.contains("permissiondenied")
+        || err_lower.contains("administrator")
+        || err_lower.contains("отказано в доступе")
+        || err_lower.contains("правами администратора")
+    {
+        return TpmState::ElevationRequired(
+            "Get-Tpm / Win32_Tpm returned access denied.".to_string(),
+        );
+    }
+
+    if exit_code != Some(0) || stdout.trim().is_empty() {
+        return TpmState::Unavailable;
+    }
+
+    parse_tpm_json(stdout)
+}
+
+pub(crate) fn parse_tpm_json(json_str: &str) -> TpmState {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return TpmState::Unavailable;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        return TpmState::Unavailable;
+    };
+    let obj = match &val {
+        serde_json::Value::Array(arr) => match arr.first() {
+            Some(first) => first,
+            None => return TpmState::Unavailable,
+        },
+        serde_json::Value::Object(_) => &val,
+        _ => return TpmState::Unavailable,
+    };
+
+    let present = obj.get("TpmPresent").and_then(|v| v.as_bool());
+    let ready = obj.get("TpmReady").and_then(|v| v.as_bool());
+    let enabled = obj.get("TpmEnabled").and_then(|v| v.as_bool());
+    let activated = obj.get("TpmActivated").and_then(|v| v.as_bool());
+    let spec_raw = obj
+        .get("SpecVersion")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let spec_major = spec_raw.map(|s| s.split(',').next().unwrap_or(s).trim().to_string());
+
+    let ev = format!(
+        "Source: Get-Tpm / Win32_Tpm\nTpmPresent={:?}\nTpmReady={:?}\nTpmEnabled={:?}\nTpmActivated={:?}\nSpecVersion={}",
+        present,
+        ready,
+        enabled,
+        activated,
+        spec_raw.unwrap_or("unknown")
+    );
+
+    match present {
+        Some(false) => TpmState::NotPresent(ev),
+        Some(true) => {
+            if let Some(ref ver) = spec_major {
+                if ver.starts_with("1.") {
+                    return TpmState::LegacyOrNotReady {
+                        spec_version: Some(ver.clone()),
+                        reason: format!(
+                            "Legacy TPM version ({ver}) detected instead of TPM 2.0."
+                        ),
+                        evidence: ev,
+                    };
+                }
+            }
+            if ready == Some(true) && enabled != Some(false) {
+                TpmState::Ready {
+                    spec_version: spec_major,
+                    evidence: ev,
+                }
+            } else {
+                TpmState::LegacyOrNotReady {
+                    spec_version: spec_major,
+                    reason: "TPM hardware is present, but not enabled or not ready for use."
+                        .to_string(),
+                    evidence: ev,
+                }
+            }
+        }
+        None => TpmState::Unavailable,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +1143,56 @@ mod tests {
             parse_manage_bde_output("Volume C:\n  Conversion Status: Fully Decrypted\n  Protection Status: Protection Off", "", Some(0)),
             BitLockerState::NotProtected(_)
         ));
+    }
+
+    #[test]
+    fn parses_hvci_from_device_guard_and_registry() {
+        let running = r#"{"VirtualizationBasedSecurityStatus":2,"SecurityServicesRunning":[1,2],"SecurityServicesConfigured":[1,2]}"#;
+        assert!(matches!(
+            parse_hvci_state(Some(running), Some(1)),
+            HvciState::Enabled(_)
+        ));
+
+        // Configured in registry but not actually running in Win32_DeviceGuard -> Disabled
+        let not_running = r#"{"VirtualizationBasedSecurityStatus":0,"SecurityServicesRunning":[],"SecurityServicesConfigured":[2]}"#;
+        assert!(matches!(
+            parse_hvci_state(Some(not_running), Some(1)),
+            HvciState::Disabled(_)
+        ));
+
+        // Fallback to registry when WMI is unavailable
+        assert!(matches!(parse_hvci_state(None, Some(1)), HvciState::Enabled(_)));
+        assert!(matches!(parse_hvci_state(None, Some(0)), HvciState::Disabled(_)));
+        assert_eq!(parse_hvci_state(None, None), HvciState::Unknown);
+    }
+
+    #[test]
+    fn parses_tpm_states_including_elevation_required() {
+        let tpm2_ready = r#"{"TpmPresent":true,"TpmReady":true,"TpmEnabled":true,"TpmActivated":true,"SpecVersion":"2.0, 0, 1.38"}"#;
+        match parse_tpm_powershell_output(tpm2_ready, "", Some(0)) {
+            TpmState::Ready { spec_version, .. } => {
+                assert_eq!(spec_version.as_deref(), Some("2.0"));
+            }
+            other => panic!("expected TpmState::Ready, got {other:?}"),
+        }
+
+        let tpm12 = r#"{"TpmPresent":true,"TpmReady":true,"TpmEnabled":true,"TpmActivated":true,"SpecVersion":"1.2, 2, 3"}"#;
+        assert!(matches!(
+            parse_tpm_powershell_output(tpm12, "", Some(0)),
+            TpmState::LegacyOrNotReady { .. }
+        ));
+
+        let not_present = r#"{"TpmPresent":false,"TpmReady":false,"TpmEnabled":false,"TpmActivated":false,"SpecVersion":null}"#;
+        assert!(matches!(
+            parse_tpm_powershell_output(not_present, "", Some(0)),
+            TpmState::NotPresent(_)
+        ));
+
+        let denied = parse_tpm_powershell_output(
+            "",
+            "Get-Tpm : You need Administrator privileges to run this command. (0x80070005)",
+            Some(1),
+        );
+        assert!(matches!(denied, TpmState::ElevationRequired(_)));
     }
 }

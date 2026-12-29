@@ -46,7 +46,7 @@ impl AuditCheck for SecurityConfigAudit {
             }),
         });
 
-        // 2. AppArmor / Linux Security Modules (LSM)
+        // 2. AppArmor & SELinux / Linux Security Modules (LSM)
         let lsm_list = fs::read_to_string("/sys/kernel/security/lsm")
             .ok()
             .map(|s| s.trim().to_string());
@@ -63,6 +63,8 @@ impl AuditCheck for SecurityConfigAudit {
                 .as_deref()
                 .map(|s| s.split(',').any(|m| m.trim() == "apparmor"))
                 .unwrap_or(false);
+
+        let selinux_info = detect_selinux_info(lsm_list.as_deref());
 
         if apparmor_active {
             let aa_detail = if sys_info.is_privileged {
@@ -112,19 +114,80 @@ impl AuditCheck for SecurityConfigAudit {
                 requires_elevation: false,
                 params: json!({ "lsm": lsm_list }),
             });
+        } else if selinux_info.state != SelinuxState::NotPresent {
+            match selinux_info.state {
+                SelinuxState::Enforcing => {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "SEC_SELINUX_ENFORCING".to_string(),
+                        module: ModuleId::SecurityConfig,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "SELinux Mandatory Access Control is Enforcing".to_string(),
+                        description: "SELinux is active in Enforcing mode, confining system services and applications according to security policy.".to_string(),
+                        technical_evidence: selinux_info.evidence,
+                        potential_impact: "Enforced SELinux policy limits blast radius if a service or application is compromised.".to_string(),
+                        recommended_action: "Keep SELinux in Enforcing mode; inspect status with `sestatus`.".to_string(),
+                        component: "selinux".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "mode": "enforcing",
+                            "policy": selinux_info.policy.unwrap_or_else(|| "unknown".to_string())
+                        }),
+                    });
+                }
+                SelinuxState::Permissive => {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "SEC_SELINUX_PERMISSIVE".to_string(),
+                        module: ModuleId::SecurityConfig,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: "SELinux is in Permissive mode (logging only, not enforcing)".to_string(),
+                        description: "SELinux is loaded in Permissive mode: policy violations are logged but not blocked.".to_string(),
+                        technical_evidence: selinux_info.evidence,
+                        potential_impact: "Confined services are not actively blocked from performing unauthorized actions while in Permissive mode.".to_string(),
+                        recommended_action: "Switch SELinux back to Enforcing (`sudo setenforce 1` and `SELINUX=enforcing` in `/etc/selinux/config`) after resolving any policy denials.".to_string(),
+                        component: "selinux".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "mode": "permissive",
+                            "policy": selinux_info.policy.unwrap_or_else(|| "unknown".to_string())
+                        }),
+                    });
+                }
+                SelinuxState::Disabled => {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "SEC_SELINUX_DISABLED".to_string(),
+                        module: ModuleId::SecurityConfig,
+                        severity: Severity::High,
+                        status: FindingStatus::Fail,
+                        title: "SELinux Mandatory Access Control is disabled".to_string(),
+                        description: "SELinux is disabled and AppArmor is not active, leaving the host without active MAC confinement.".to_string(),
+                        technical_evidence: selinux_info.evidence,
+                        potential_impact: "Applications and daemons run without Mandatory Access Control isolation.".to_string(),
+                        recommended_action: "Re-enable SELinux in `/etc/selinux/config` (`SELINUX=enforcing`) and reboot so filesystem labels are restored.".to_string(),
+                        component: "selinux".to_string(),
+                        requires_elevation: false,
+                        params: json!({ "mode": "disabled" }),
+                    });
+                }
+                SelinuxState::NotPresent => {}
+            }
         } else if lsm_list.is_none() && apparmor_param.is_none() && aa_status_enabled.is_none() {
-            limitations.push("Unable to determine AppArmor/LSM state from /sys or aa-status.".to_string());
+            limitations.push("Unable to determine AppArmor/SELinux LSM state from /sys, aa-status, or getenforce.".to_string());
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
                 rule_id: "SEC_APPARMOR_UNAVAILABLE".to_string(),
                 module: ModuleId::SecurityConfig,
                 severity: Severity::Informational,
                 status: FindingStatus::Inconclusive,
-                title: "Mandatory Access Control (AppArmor) status could not be verified".to_string(),
-                description: "Kernel LSM indicators and `aa-status` were not accessible.".to_string(),
-                technical_evidence: "Could not read /sys/kernel/security/lsm or /sys/module/apparmor/parameters/enabled.".to_string(),
+                title: "Mandatory Access Control (AppArmor/SELinux) status could not be verified".to_string(),
+                description: "Kernel LSM indicators, `aa-status`, and `getenforce` were not accessible.".to_string(),
+                technical_evidence: "Could not read /sys/kernel/security/lsm, /sys/module/apparmor/parameters/enabled, or /sys/fs/selinux/enforce.".to_string(),
                 potential_impact: "Application confinement posture is unknown.".to_string(),
-                recommended_action: "Verify AppArmor state with `sudo aa-status`.".to_string(),
+                recommended_action: "Verify MAC state with `sudo aa-status` or `sestatus`.".to_string(),
                 component: "apparmor".to_string(),
                 requires_elevation: true,
                 params: json!({}),
@@ -136,15 +199,15 @@ impl AuditCheck for SecurityConfigAudit {
                 module: ModuleId::SecurityConfig,
                 severity: Severity::High,
                 status: FindingStatus::Fail,
-                title: "AppArmor Mandatory Access Control is disabled".to_string(),
-                description: "AppArmor does not appear to be enabled in the running kernel.".to_string(),
+                title: "Mandatory Access Control (AppArmor/SELinux) is disabled".to_string(),
+                description: "Neither AppArmor nor SELinux appears to be enabled in the running kernel.".to_string(),
                 technical_evidence: format!(
-                    "/sys/kernel/security/lsm: {}\n/sys/module/apparmor/parameters/enabled: {}",
+                    "/sys/kernel/security/lsm: {}\n/sys/module/apparmor/parameters/enabled: {}\n/sys/fs/selinux/enforce: absent",
                     lsm_list.as_deref().unwrap_or("none"),
                     apparmor_param.as_deref().unwrap_or("absent")
                 ),
                 potential_impact: "Applications run without mandatory profile confinement.".to_string(),
-                recommended_action: "Enable the AppArmor service and verify kernel boot parameters include `apparmor=1 security=apparmor`.".to_string(),
+                recommended_action: "Enable AppArmor or SELinux according to your distribution's security guide.".to_string(),
                 component: "apparmor".to_string(),
                 requires_elevation: false,
                 params: json!({}),
@@ -245,13 +308,137 @@ impl AuditCheck for SecurityConfigAudit {
             status,
             duration_ms: timer.elapsed().as_millis() as u64,
             summary: format!(
-                "Checked OS release, AppArmor/LSM, {} kernel sysctl parameters, and disk encryption.",
+                "Checked OS release, AppArmor/SELinux LSM, {} kernel sysctl parameters, and disk encryption.",
                 verified_lines.len()
             ),
             limitations,
             findings,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelinuxState {
+    Enforcing,
+    Permissive,
+    Disabled,
+    NotPresent,
+}
+
+struct SelinuxInfo {
+    state: SelinuxState,
+    policy: Option<String>,
+    evidence: String,
+}
+
+fn detect_selinux_info(lsm_list: Option<&str>) -> SelinuxInfo {
+    let enforce_file = fs::read_to_string("/sys/fs/selinux/enforce")
+        .ok()
+        .map(|s| s.trim().to_string());
+    let getenforce_out = run_readonly_command(AllowedBinary::Getenforce, &[])
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| o.stdout.trim().to_string());
+    let sestatus_out = run_readonly_command(AllowedBinary::Sestatus, &[])
+        .ok()
+        .filter(|o| o.success())
+        .map(|o| o.stdout.trim().to_string());
+    let config_present = std::path::Path::new("/etc/selinux/config").is_file();
+
+    let (sestatus_state, policy) = sestatus_out
+        .as_deref()
+        .map(parse_sestatus_output)
+        .unwrap_or((None, None));
+
+    let state = getenforce_out
+        .as_deref()
+        .and_then(parse_getenforce_output)
+        .or_else(|| enforce_file.as_deref().and_then(parse_selinux_enforce_file))
+        .or(sestatus_state)
+        .unwrap_or_else(|| {
+            let lsm_has_selinux = lsm_list
+                .map(|s| s.split(',').any(|m| m.trim() == "selinux"))
+                .unwrap_or(false);
+            if lsm_has_selinux || config_present {
+                SelinuxState::Disabled
+            } else {
+                SelinuxState::NotPresent
+            }
+        });
+
+    let mut evidence_lines = vec![
+        format!("/sys/kernel/security/lsm: {}", lsm_list.unwrap_or("unreadable")),
+        format!(
+            "/sys/fs/selinux/enforce: {}",
+            enforce_file.as_deref().unwrap_or("absent")
+        ),
+        format!(
+            "getenforce: {}",
+            getenforce_out.as_deref().unwrap_or("unavailable")
+        ),
+    ];
+    if let Some(sestatus) = sestatus_out {
+        if !sestatus.is_empty() {
+            evidence_lines.push(format!("\nsestatus:\n{sestatus}"));
+        }
+    }
+
+    SelinuxInfo {
+        state,
+        policy,
+        evidence: evidence_lines.join("\n"),
+    }
+}
+
+pub(crate) fn parse_selinux_enforce_file(content: &str) -> Option<SelinuxState> {
+    match content.trim() {
+        "1" => Some(SelinuxState::Enforcing),
+        "0" => Some(SelinuxState::Permissive),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_getenforce_output(stdout: &str) -> Option<SelinuxState> {
+    match stdout.trim().to_lowercase().as_str() {
+        "enforcing" => Some(SelinuxState::Enforcing),
+        "permissive" => Some(SelinuxState::Permissive),
+        "disabled" => Some(SelinuxState::Disabled),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_sestatus_output(stdout: &str) -> (Option<SelinuxState>, Option<String>) {
+    let mut status_enabled: Option<bool> = None;
+    let mut current_mode: Option<SelinuxState> = None;
+    let mut policy: Option<String> = None;
+
+    for raw in stdout.lines() {
+        let Some((k, v)) = raw.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().to_lowercase();
+        let val = v.trim();
+        match key.as_str() {
+            "selinux status" => {
+                status_enabled = Some(val.eq_ignore_ascii_case("enabled"));
+            }
+            "current mode" => {
+                current_mode = parse_getenforce_output(val);
+            }
+            "loaded policy name" if !val.is_empty() => {
+                policy = Some(val.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    let state = match status_enabled {
+        Some(false) => Some(SelinuxState::Disabled),
+        Some(true) => current_mode,
+        None => current_mode,
+    };
+
+    (state, policy)
 }
 
 struct SysctlCheckResult {
@@ -417,5 +604,35 @@ mod tests {
         let plain = "disk\npart ext4\npart vfat\n";
         assert!(parse_lsblk_has_encryption(encrypted));
         assert!(!parse_lsblk_has_encryption(plain));
+    }
+
+    #[test]
+    fn parses_selinux_getenforce_enforce_file_and_sestatus() {
+        assert_eq!(parse_getenforce_output("Enforcing\n"), Some(SelinuxState::Enforcing));
+        assert_eq!(parse_getenforce_output("Permissive\n"), Some(SelinuxState::Permissive));
+        assert_eq!(parse_getenforce_output("Disabled\n"), Some(SelinuxState::Disabled));
+        assert_eq!(parse_getenforce_output("unknown"), None);
+
+        assert_eq!(parse_selinux_enforce_file("1\n"), Some(SelinuxState::Enforcing));
+        assert_eq!(parse_selinux_enforce_file("0"), Some(SelinuxState::Permissive));
+        assert_eq!(parse_selinux_enforce_file(""), None);
+
+        let sestatus_enforcing = "\
+SELinux status:                 enabled
+SELinuxfs mount:                /sys/fs/selinux
+Loaded policy name:             targeted
+Current mode:                   enforcing
+Mode from config file:          enforcing
+";
+        assert_eq!(
+            parse_sestatus_output(sestatus_enforcing),
+            (Some(SelinuxState::Enforcing), Some("targeted".to_string()))
+        );
+
+        let sestatus_disabled = "SELinux status:                 disabled\n";
+        assert_eq!(
+            parse_sestatus_output(sestatus_disabled),
+            (Some(SelinuxState::Disabled), None)
+        );
     }
 }

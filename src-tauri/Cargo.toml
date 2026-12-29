@@ -1,6 +1,6 @@
 [package]
 name = "byakko-sentinel"
-version = "0.5.4"
+version = "0.6.0"
 description = "Local-first desktop cybersecurity auditing application"
 authors = ["Byakko Sentinel"]
 edition = "2021"

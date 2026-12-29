@@ -74,6 +74,7 @@ impl AuditCheck for FirewallAudit {
         }
 
         let ufw_available = AllowedBinary::Ufw.is_available();
+        let firewalld_available = AllowedBinary::FirewallCmd.is_available();
         let mut status = ModuleExecutionStatus::Completed;
 
         if ufw_available {
@@ -245,10 +246,17 @@ impl AuditCheck for FirewallAudit {
                     }
                 }
             }
+        } else if firewalld_available {
+            status = inspect_firewalld(
+                &detected_tools,
+                &vpn_interfaces,
+                &mut findings,
+                &mut limitations,
+            );
         } else {
             status = ModuleExecutionStatus::Partial;
             limitations.push(
-                "UFW is not installed; inspecting raw nftables/iptables rulesets requires root privileges.".to_string(),
+                "Neither UFW nor firewalld is installed; inspecting raw nftables/iptables rulesets requires root privileges.".to_string(),
             );
             findings.push(inconclusive_firewall_finding(
                 &detected_tools,
@@ -274,6 +282,227 @@ impl AuditCheck for FirewallAudit {
             findings,
         }
     }
+}
+
+fn inspect_firewalld(
+    detected_tools: &[&str],
+    vpn_interfaces: &[String],
+    findings: &mut Vec<Finding>,
+    limitations: &mut Vec<String>,
+) -> ModuleExecutionStatus {
+    let service_enabled = run_readonly_command(
+        AllowedBinary::Systemctl,
+        &["is-enabled", "firewalld"],
+    )
+    .ok()
+    .map(|o| o.stdout.trim().to_string())
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| "unknown".to_string());
+
+    let service_active = run_readonly_command(
+        AllowedBinary::Systemctl,
+        &["is-active", "firewalld"],
+    )
+    .ok()
+    .map(|o| o.stdout.trim().to_string())
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| "unknown".to_string());
+
+    let state_out = run_readonly_command(AllowedBinary::FirewallCmd, &["--state"]).ok();
+    let cmd_state = state_out.as_ref().and_then(|o| {
+        let combined = if !o.stdout.trim().is_empty() {
+            o.stdout.trim()
+        } else {
+            o.stderr.trim()
+        };
+        parse_firewalld_state(combined)
+    });
+
+    let is_running = match cmd_state {
+        Some(running) => Some(running),
+        None => match service_active.as_str() {
+            "active" => Some(true),
+            "inactive" | "dead" | "failed" => Some(false),
+            _ => None,
+        },
+    };
+
+    match is_running {
+        Some(true) => {
+            let default_zone = run_readonly_command(
+                AllowedBinary::FirewallCmd,
+                &["--get-default-zone"],
+            )
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| o.stdout.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+            let services = run_readonly_command(
+                AllowedBinary::FirewallCmd,
+                &["--list-services"],
+            )
+            .ok()
+            .filter(|o| o.success())
+            .map(|o| parse_firewalld_services(&o.stdout))
+            .unwrap_or_default();
+
+            if default_zone.is_none() {
+                limitations.push(
+                    "firewalld is active, but reading zone details via `firewall-cmd --get-default-zone` required elevated privileges."
+                        .to_string(),
+                );
+            }
+
+            let zone_label = default_zone.as_deref().unwrap_or("unknown");
+            let services_label = if services.is_empty() {
+                "none / unavailable".to_string()
+            } else {
+                services.join(", ")
+            };
+
+            let evidence = format!(
+                "Detected tools: {}\nfirewalld.service: enabled={}, active={}\nfirewall-cmd --state: {:?}\nDefault zone: {}\nAllowed services: {}",
+                detected_tools.join(", "),
+                service_enabled,
+                service_active,
+                cmd_state,
+                zone_label,
+                services_label
+            );
+
+            if zone_label.eq_ignore_ascii_case("trusted") {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "FIREWALL_FIREWALLD_TRUSTED_ZONE".to_string(),
+                    module: ModuleId::Firewall,
+                    severity: Severity::High,
+                    status: FindingStatus::Fail,
+                    title: "firewalld is active, but default zone is set to `trusted` (allows all traffic)".to_string(),
+                    description: "firewalld is running, however its default zone `trusted` accepts all incoming network connections without filtering.".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: "Incoming network traffic is not restricted by default.".to_string(),
+                    recommended_action: "Switch the default zone to a restrictive profile (e.g., `sudo firewall-cmd --set-default-zone=public`) after confirming required SSH/VPN rules.".to_string(),
+                    component: "firewalld".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "tools": detected_tools,
+                        "zone": zone_label,
+                        "services": services
+                    }),
+                });
+            } else {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "FIREWALL_FIREWALLD_ACTIVE".to_string(),
+                    module: ModuleId::Firewall,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: format!("firewalld host firewall is active (zone: {zone_label})"),
+                    description: "firewalld is actively running and filtering incoming traffic according to its configured zone policy.".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: "Incoming network traffic is filtered according to the active firewalld zone.".to_string(),
+                    recommended_action: "Periodically review allowed services and ports with `sudo firewall-cmd --list-all`.".to_string(),
+                    component: "firewalld".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "tools": detected_tools,
+                        "zone": zone_label,
+                        "services": services
+                    }),
+                });
+            }
+
+            if limitations.is_empty() {
+                ModuleExecutionStatus::Completed
+            } else {
+                ModuleExecutionStatus::Partial
+            }
+        }
+        Some(false) => {
+            let mut evidence = format!(
+                "Detected tools: {}\nfirewalld.service: enabled={}, active={}\nfirewall-cmd --state: not running",
+                detected_tools.join(", "),
+                service_enabled,
+                service_active
+            );
+            if !vpn_interfaces.is_empty() {
+                evidence.push_str(&format!(
+                    "\nActive VPN/tunnel interface(s) detected: {}",
+                    vpn_interfaces.join(", ")
+                ));
+            }
+            let vpn_warning = format_firewalld_vpn_recommendation_en(vpn_interfaces);
+            findings.push(Finding {
+                id: Uuid::new_v4().to_string(),
+                rule_id: "FIREWALL_FIREWALLD_DISABLED".to_string(),
+                module: ModuleId::Firewall,
+                severity: Severity::High,
+                status: FindingStatus::Fail,
+                title: "firewalld host firewall is disabled".to_string(),
+                description: "firewalld is installed on this system, but the firewall daemon is not running.".to_string(),
+                technical_evidence: evidence,
+                potential_impact: "Any service listening on non-loopback interfaces is directly exposed to network peers without host-level filtering.".to_string(),
+                recommended_action: format!(
+                    "Enable and start firewalld with `sudo systemctl enable --now firewalld`, then verify allowed services with `sudo firewall-cmd --list-all`. {vpn_warning}"
+                ),
+                component: "firewalld".to_string(),
+                requires_elevation: false,
+                params: json!({
+                    "tools": detected_tools,
+                    "vpnInterfaces": vpn_interfaces
+                }),
+            });
+            ModuleExecutionStatus::Completed
+        }
+        None => {
+            limitations.push(
+                "Unable to determine firewalld status from `firewall-cmd --state` or `systemctl is-active firewalld`."
+                    .to_string(),
+            );
+            findings.push(inconclusive_firewall_finding(
+                detected_tools,
+                &format!(
+                    "Detected tools: {}. firewalld.service enabled={}, active={}.",
+                    detected_tools.join(", "),
+                    service_enabled,
+                    service_active
+                ),
+            ));
+            ModuleExecutionStatus::Partial
+        }
+    }
+}
+
+fn format_firewalld_vpn_recommendation_en(vpn_interfaces: &[String]) -> String {
+    if let Some(primary) = vpn_interfaces.first() {
+        format!(
+            "IMPORTANT FOR VPN USERS: Active VPN tunnel interface `{primary}` detected ({}). Before or right after enabling firewalld, ensure your VPN interface is assigned to an appropriate zone or allowed (e.g., `sudo firewall-cmd --zone=trusted --add-interface={primary} --permanent && sudo firewall-cmd --reload`) so VPN traffic is not disrupted.",
+            vpn_interfaces.join(", ")
+        )
+    } else {
+        "IMPORTANT FOR VPN USERS: If you use a VPN (TUN / WireGuard / OpenVPN / sing-box), verify that your VPN interface or port is permitted in firewalld so enabling it does not disrupt VPN connectivity.".to_string()
+    }
+}
+
+pub(crate) fn parse_firewalld_state(output: &str) -> Option<bool> {
+    let lower = output.trim().to_lowercase();
+    if lower == "running" {
+        Some(true)
+    } else if lower == "not running" || lower.contains("not running") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn parse_firewalld_services(output: &str) -> Vec<String> {
+    output
+        .split_whitespace()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect()
 }
 
 fn ufw_disabled_finding(
@@ -469,5 +698,18 @@ mod tests {
             "wg0".to_string(),
         ];
         assert_eq!(filter_vpn_interface_names(&ifaces), vec!["tun0", "wg0"]);
+    }
+
+    #[test]
+    fn parses_firewalld_state_and_services() {
+        assert_eq!(parse_firewalld_state("running\n"), Some(true));
+        assert_eq!(parse_firewalld_state("not running\n"), Some(false));
+        assert_eq!(parse_firewalld_state("Authorization failed"), None);
+
+        assert_eq!(
+            parse_firewalld_services("cockpit dhcpv6-client ssh\n"),
+            vec!["cockpit", "dhcpv6-client", "ssh"]
+        );
+        assert!(parse_firewalld_services("   \n").is_empty());
     }
 }

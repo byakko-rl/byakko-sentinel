@@ -34,6 +34,15 @@ export type ThemeConcept =
 export type ThemeMode = "dark" | "light";
 
 export type UiScale = "compact" | "standard" | "comfortable" | "large";
+export type AuditProfile = "home" | "public_wifi" | "developer";
+
+export interface AcceptedRisk {
+  id: string;
+  ruleId: string;
+  component: string;
+  reason: string;
+  createdAt: string;
+}
 
 export type NavigationSection = "dashboard" | "audit" | "reports" | "settings";
 
@@ -73,6 +82,7 @@ export interface ScoreBreakdown {
   infoCount: number;
   passedCount: number;
   inconclusiveCount: number;
+  acceptedCount?: number;
 }
 
 export interface SystemInfo {
@@ -113,6 +123,7 @@ export interface AuditSummary {
   lowCount: number;
   passedCount: number;
   inconclusiveCount: number;
+  acceptedCount?: number;
 }
 
 export interface AppInfo {
@@ -131,6 +142,7 @@ export interface AppPreferences {
   themeConcept: ThemeConcept;
   themeMode: ThemeMode;
   uiScale: UiScale;
+  auditProfile: AuditProfile;
 }
 
 export interface StorageStats {

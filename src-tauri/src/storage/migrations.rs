@@ -1,7 +1,7 @@
 use crate::error::AppResult;
 use rusqlite::Connection;
 
-pub const LATEST_SCHEMA_VERSION: u32 = 1;
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
     conn.execute_batch(
@@ -116,6 +116,32 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![1_u32, now],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS accepted_risks (
+                id TEXT PRIMARY KEY,
+                rule_id TEXT NOT NULL,
+                component TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(rule_id, component)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_accepted_risks_rule_comp
+                ON accepted_risks(rule_id, component);
+            ",
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            rusqlite::params![2_u32, now],
         )?;
         tx.commit()?;
     }

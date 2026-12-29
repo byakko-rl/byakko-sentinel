@@ -41,6 +41,18 @@ object AndroidAuditBridge {
     private const val MAX_MESSAGE_CHARS = 1000
     private val logLock = Any()
 
+    private val TRUSTED_APP_STORES = setOf(
+        "com.android.vending",
+        "com.huawei.appmarket",
+        "com.hihonor.appmarket",
+        "com.sec.android.app.samsungapps",
+        "com.xiaomi.market",
+        "com.heytap.market",
+        "com.oppo.market",
+        "ru.vk.store",
+        "com.amazon.venezia",
+    )
+
     private fun appDataDir(context: Context): File {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             context.dataDir
@@ -249,6 +261,28 @@ object AndroidAuditBridge {
             logEvent(context, "WARN", "DevicePolicyManager telemetry failed: ${describeError(t)}")
         }
 
+        // 5b. Active Device Admin components via DevicePolicyManager
+        try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            if (dpm != null) {
+                val admins = dpm.activeAdmins ?: emptyList()
+                val adminArr = JSONArray()
+                for (comp in admins) {
+                    val flattened = comp.flattenToShortString()
+                    if (!flattened.isNullOrBlank()) {
+                        adminArr.put(flattened)
+                    }
+                }
+                root.put("deviceAdminsChecked", true)
+                root.put("deviceAdmins", adminArr)
+            } else {
+                root.put("deviceAdminsChecked", false)
+            }
+        } catch (t: Throwable) {
+            root.put("deviceAdminsChecked", false)
+            logEvent(context, "WARN", "DevicePolicyManager.activeAdmins telemetry failed: ${describeError(t)}")
+        }
+
         // 6. Play Protect / Package Verifier, GMS presence & Unknown Sources
         root.put("packageVerifierEnabled", safeGlobalInt(cr, "package_verifier_enable"))
         root.put("adbVerifyEnabled", safeGlobalInt(cr, "verifier_verify_adb_installs"))
@@ -274,7 +308,7 @@ object AndroidAuditBridge {
         }
         if (hasGms != null) root.put("hasGms", hasGms)
 
-        // 7. Visible user-installed apps via PackageManager
+        // 7. Visible user-installed apps & install sources (sideload detection) via PackageManager
         try {
             val pm = context.packageManager
             val apps = pm.getInstalledApplications(0)
@@ -286,7 +320,40 @@ object AndroidAuditBridge {
             val sample = JSONArray()
             userPkgs.take(20).forEach { sample.put(it) }
             root.put("userAppsSample", sample)
+
+            val installersArr = JSONArray()
+            val sideloadedArr = JSONArray()
+            for (pkg in userPkgs) {
+                val installer: String? = try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val info = pm.getInstallSourceInfo(pkg)
+                        info.installingPackageName ?: info.initiatingPackageName
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getInstallerPackageName(pkg)
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+                val entry = JSONObject().apply {
+                    put("packageName", pkg)
+                    if (!installer.isNullOrBlank()) {
+                        put("installer", installer)
+                    }
+                }
+                installersArr.put(entry)
+                if (!installer.isNullOrBlank() &&
+                    installer !in TRUSTED_APP_STORES &&
+                    pkg != context.packageName
+                ) {
+                    sideloadedArr.put(entry)
+                }
+            }
+            root.put("sideloadChecked", true)
+            root.put("userAppInstallers", installersArr)
+            root.put("sideloadedPackages", sideloadedArr)
         } catch (t: Throwable) {
+            root.put("sideloadChecked", false)
             logEvent(context, "WARN", "PackageManager inventory failed: ${describeError(t)}")
         }
 

@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Share2,
   Trash2,
 } from "lucide-react";
@@ -20,14 +21,19 @@ import {
   exportDiagnosticsLog,
   getAndroidBridge,
   getDiagnosticsLog,
+  listAcceptedRisks,
   openAndroidExternalUrl,
   openStorageDirectory,
   pickDiagnosticsLogSavePath,
   relaunchApp,
+  revokeFindingRisk,
 } from "@/shared/api/sentinelApi";
 import { LOCALE_OPTIONS, useI18n } from "@/shared/i18n";
 import type {
+  AcceptedRisk,
   AppPreferences,
+  AuditProfile,
+  AuditRun,
   StorageStats,
   SupportedLocale,
   ThemeConcept,
@@ -44,8 +50,11 @@ interface SettingsPageProps {
   osFamily?: string;
   canUseDesktopRuntime: boolean;
   onOpenElevatedAudit: () => void;
+  onAuditUpdated?: (audit: AuditRun) => void;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
 }
+
+const AUDIT_PROFILES: AuditProfile[] = ["home", "public_wifi", "developer"];
 
 type UpdateCheckState =
   | { kind: "idle" }
@@ -99,6 +108,7 @@ export function SettingsPage({
   osFamily,
   canUseDesktopRuntime,
   onOpenElevatedAudit,
+  onAuditUpdated,
   onSavePreferences,
 }: SettingsPageProps) {
   const { t } = useI18n();
@@ -118,10 +128,21 @@ export function SettingsPage({
   const [browserFallbackUrl, setBrowserFallbackUrl] = useState<string | null>(
     null,
   );
+  const [acceptedRisks, setAcceptedRisks] = useState<AcceptedRisk[]>([]);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(preferences);
   }, [preferences]);
+
+  useEffect(() => {
+    if (!canUseDesktopRuntime) return;
+    void listAcceptedRisks()
+      .then(setAcceptedRisks)
+      .catch(() => {
+        // ignore if unavailable
+      });
+  }, [canUseDesktopRuntime]);
 
   const isDirty =
     draft.language !== preferences.language ||
@@ -130,7 +151,34 @@ export function SettingsPage({
     draft.autoCheckUpdates !== preferences.autoCheckUpdates ||
     draft.themeConcept !== preferences.themeConcept ||
     draft.themeMode !== preferences.themeMode ||
-    draft.uiScale !== preferences.uiScale;
+    draft.uiScale !== preferences.uiScale ||
+    draft.auditProfile !== preferences.auditProfile;
+
+  async function applyAuditProfileImmediately(nextProfile: AuditProfile) {
+    const next: AppPreferences = { ...draft, auditProfile: nextProfile };
+    setDraft(next);
+    setErrorMsg(null);
+    try {
+      await onSavePreferences(next);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRevokeAcceptedRisk(risk: AcceptedRisk) {
+    setRevokingId(risk.id);
+    try {
+      const updated = await revokeFindingRisk(
+        undefined,
+        risk.ruleId,
+        risk.component,
+      );
+      if (updated) onAuditUpdated?.(updated);
+      setAcceptedRisks((prev) => prev.filter((item) => item.id !== risk.id));
+    } finally {
+      setRevokingId(null);
+    }
+  }
 
   async function applyThemeImmediately(
     nextConcept: ThemeConcept,
@@ -564,7 +612,86 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* 2. Localization */}
+          {/* 2. Audit Profile & Accepted Risks */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("settings.auditProfileTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.auditProfileDescription")}
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {AUDIT_PROFILES.map((prof) => {
+                  const active = (draft.auditProfile ?? "home") === prof;
+                  return (
+                    <button
+                      key={prof}
+                      type="button"
+                      onClick={() => void applyAuditProfileImmediately(prof)}
+                      className={`rounded-[6px] border p-3 text-left transition-colors cursor-pointer ${
+                        active
+                          ? "border-[var(--byakko-accent)] bg-[var(--byakko-accent-soft)]"
+                          : "border-[var(--byakko-border)] bg-[var(--byakko-bg)] hover:border-[var(--byakko-text-muted)]"
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[var(--byakko-text-primary)]">
+                        {t(`settings.auditProfiles.${prof}`)}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--byakko-text-muted)]">
+                        {t(`settings.auditProfiles.${prof}Hint`)}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="border-t border-[var(--byakko-border)] pt-3">
+                <div className="text-xs font-semibold text-[var(--byakko-text-primary)]">
+                  {t("settings.acceptedRisksTitle")} ({acceptedRisks.length})
+                </div>
+                {acceptedRisks.length === 0 ? (
+                  <p className="mt-1 text-xs text-[var(--byakko-text-muted)]">
+                    {t("settings.acceptedRisksEmpty")}
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-1.5">
+                    {acceptedRisks.map((risk) => (
+                      <div
+                        key={risk.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-2.5 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-[11px] font-semibold text-[var(--byakko-text-primary)] truncate">
+                            {risk.ruleId} · {risk.component}
+                          </div>
+                          {risk.reason && (
+                            <div className="mt-0.5 text-[11px] text-[var(--byakko-text-muted)] truncate">
+                              {risk.reason}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={revokingId === risk.id}
+                          onClick={() => void handleRevokeAcceptedRisk(risk)}
+                          className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2 py-1 text-[11px] text-[var(--byakko-text-secondary)] hover:bg-[var(--byakko-surface-hover)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>{t("settings.acceptedRisksRevoke")}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Localization */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
               <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
