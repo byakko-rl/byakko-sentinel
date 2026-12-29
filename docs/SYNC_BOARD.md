@@ -23,6 +23,7 @@
 | **Мозг Linux** | `byakko-linux` | `e9631808-591a-426d-8200-52d2cabe5a8b` | `docs/LINUX_AUDIT_REPORT.txt` |
 | **Мозг Windows** | `byakko-windows` | `8f6dcb41-7698-4bdc-83f3-c6c982323a02` | `docs/WINDOWS_AUDIT.md` |
 | **Мозг Android** | `byakko-android` | `b38de724-113a-40de-8abe-a1cf5ae90bbc` | `docs/ANDROID_AUDIT_REPORT.txt` |
+| **Мозг маркетинга** | `byakko-marketing` | `801f511c-4c2a-47ec-9563-6a6913c86a3f` | `docs/MARKETING_PLAN.md` *(локальный, НЕ публиковать в public GitHub)* |
 
 ---
 
@@ -107,3 +108,4 @@
 - **2026-12-28 (`byakko-main`)**: Опубликован и полностью подписан релиз `v0.5.2` (все 3 ОС + загружены `ANDROID_KEYSTORE_*` в GitHub Secrets).
 - **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #3** (`29dd875` локально: `72/72` тестов, `288/288` ключей, `0` Clippy). Создан единый контракт `src-tauri/src/diagnostics/mod.rs` + 4 IPC-команды + ключи `diagnostics.*`. Выписан **НАРЯД #4** со строгим разделением файлов для всех 3 платформ.
 - **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #4** (все 3 мозга без конфликтов: `tsc`, `vite build`, i18n `297/297`, `cargo test` `74/74`, `clippy -D warnings`, `0 unsafe`). Версия поднята до **`v0.5.3`** (`versionCode 5003`), запущен авто-релиз CI для всех 3 ОС.
+- **2026-12-29 (`byakko-main`)**: Зарегистрирован новый член команды — **Мозг маркетинга** (`byakko-marketing`, `801f511c-4c2a-47ec-9563-6a6913c86a3f`, отчёт `docs/MARKETING_PLAN.md`). План проверен и согласован (GPLv3 + защита бренда, витрина + органика, ноль телеметрии).

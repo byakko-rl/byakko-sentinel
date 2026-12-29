@@ -506,4 +506,63 @@ Rust-процесса блокируется SELinux-политикой Android 
 - Kotlin compile (`:app:compileUniversalReleaseKotlin`): PASS (0 ошибок)
 - Rust tests (`cargo test`):                         PASS (74 / 74 unit + 1 / 1 integration)
 - Rust Clippy (`--all-targets -- -D warnings`):      PASS (0 предупреждений)
+
+================================================================================
+13. HOTFIX ANDROID (realme RMX3930, Android 16 / API 36, после v0.5.3)
+================================================================================
+Дата: 2026-12-29
+Источник: полевой тест v0.5.3 на реальном устройстве realme RMX3930 (Android 16 /
+API 36). Исправлены 2 бага, покрыты unit-тестами, проверена кросс-компиляция
+Android (Rust aarch64 + Kotlin Gradle).
+
+Изменённые файлы (строго в зоне Android):
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt
+  - src-tauri/src/platform/android/mod.rs
+  - src-tauri/src/platform/android/ssh.rs
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (`docs/SYNC_BOARD.md` не изменялся, `git commit` не выполнялся.)
+
+Исправленные баги:
+1. Баг 1 (критичный) — расхождение директорий Kotlin и Rust для
+   `android_telemetry.json` и `diagnostics.log`:
+   - Причина: `AndroidAuditBridge.kt` писал в `context.filesDir`
+     (`/data/user/0/com.byakko.sentinel/files/`), а Tauri `app.path().app_data_dir()`
+     в `src-tauri/src/lib.rs` на Android возвращает `activity.dataDir`
+     (`/data/user/0/com.byakko.sentinel/`, без `/files`). Из-за этого нативная
+     телеметрия не читалась (`os error 2`), всё откатывалось на shell-команды,
+     блокируемые SELinux Android 16, и покрытие падало до 60%.
+   - Фикс в `AndroidAuditBridge.kt`: добавлен хелпер `appDataDir(context)`
+     (`context.dataDir` на API 24+, fallback `File(context.applicationInfo.dataDir)`)
+     и переведены на него запись `android_telemetry.json` и `diagnostics.log`.
+   - Фикс в `src-tauri/src/platform/android/mod.rs`: выделена функция
+     `read_native_telemetry_from_dir(dir)`, которая проверяет
+     `dir/android_telemetry.json`, при отсутствии — fallback на
+     `dir/files/android_telemetry.json`, а при ошибке логирует оба проверенных
+     пути. Добавлен unit-тест `reads_native_telemetry_from_data_dir_and_files_fallback`.
+
+2. Баг 2 — ложное срабатывание `AND_ADB_TCP_ENABLED` (Critical / Fail) на
+   realme / ColorOS (`persist.adb.tcp.port=6776`) при выключенном режиме
+   разработчика и выключенной отладке:
+   - Причина: заводской сервисный код OPPO/Realme `6776` в `persist.adb.tcp.port`
+     считался активным TCP ADB без проверки состояния демона `adbd`.
+   - Фикс в `src-tauri/src/platform/android/ssh.rs`:
+     * Добавлена проверка `getprop init.svc.adbd` + чтение `adb_enabled` /
+       `adb_wifi_enabled` в чистой функции `is_adb_tcp_actually_active(...)`.
+     * `AND_ADB_TCP_ENABLED` срабатывает только если `init.svc.adbd == "running"`,
+       либо (когда `init.svc.adbd` скрыт SELinux) при `adb_enabled == 1` или
+       `adb_wifi_enabled == 1`. Если `adbd == stopped` или обе настройки ADB = 0,
+       ложный Critical не выставляется.
+     * В `technical_evidence` (и `params`) фиксируется точный источник свойства
+       (`service.adb.tcp.port` vs `persist.adb.tcp.port`) и значение
+       `init.svc.adbd`. При неактивном заводском свойстве оно также прозрачно
+       указывается в `AND_REMOTE_DEBUG_DISABLED`.
+     * Добавлены unit-тесты `ignores_oem_persist_adb_port_when_adbd_stopped_or_debugging_disabled`
+       и `flags_adb_tcp_when_adbd_is_running_or_active_with_hidden_svc`.
+
+Результаты проверок:
+- Rust tests (`cargo test`):                              PASS (77 / 77 unit + 1 / 1 integration)
+- Rust Clippy (`--all-targets -- -D warnings`):           PASS (0 предупреждений)
+- Android Rust check (`cargo check --target aarch64-linux-android --lib`): PASS (0 ошибок)
+- Android Kotlin compile (`:app:compileUniversalReleaseKotlin`):           PASS (BUILD SUCCESSFUL)
+- TypeScript + Vite (`npx tsc --noEmit && npm run build`):                 PASS (0 ошибок, 1615 модулей)
 ================================================================================

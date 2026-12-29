@@ -9,7 +9,7 @@ Byakko Sentinel is a local-first, privacy-respecting desktop cybersecurity audit
 - **Security First**: Strictly read-only security checks; never modifies host configuration automatically.
 - **Privacy First**: 100% local execution and local SQLite storage; no accounts, telemetry, or cloud APIs.
 - **Evidence-Based**: Every security finding is backed by verifiable system evidence; unavailable or privilege-gated checks are reported transparently rather than assumed secure.
-- **Cross-Platform Ready**: Initial MVP targets **Ubuntu / Debian-based Linux**, with modular abstractions designed for sequential expansion to other Linux distributions, Windows 10/11, and Android.
+- **Cross-Platform**: Native local-first auditing for **Ubuntu / Debian Linux**, **Windows 10/11**, and **Android / Android TV**.
 
 ## Localization
 
@@ -47,3 +47,8 @@ npm run tauri build
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Modular architecture, IPC boundaries, and storage schema.
 - [SECURITY.md](./SECURITY.md) — Threat model, command execution safety rules, and privilege boundaries.
 - [CHANGELOG.md](./CHANGELOG.md) — Version history by development phase.
+
+## License & Brand Notice
+
+- **Source Code**: Licensed under the **GNU General Public License v3.0 (GPLv3)** — see [LICENSE](./LICENSE). Anyone is free to inspect, audit, build, and redistribute the source code under GPLv3 terms.
+- **Brand & Artwork**: The **Byakko Sentinel** name, brand identity, and the **Arctic Fox** emblem/icon artwork (`src-tauri/icons/*`, Android launcher/TV banner graphics) are **All Rights Reserved** by the author and are **not** licensed under GPLv3. Third-party forks and redistributions must use a distinct name and icon.

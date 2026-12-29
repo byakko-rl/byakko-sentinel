@@ -28,3 +28,6 @@ src-tauri/gen/android/local.properties
 src-tauri/gen/android/app/build/
 src-tauri/gen/android/app/src/main/jniLibs/
 src-tauri/gen/android/app/src/main/assets/
+
+# Internal local strategy docs (never publish)
+docs/MARKETING_PLAN.md

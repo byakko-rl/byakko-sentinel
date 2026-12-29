@@ -36,6 +36,14 @@ object AndroidAuditBridge {
     private const val MAX_MESSAGE_CHARS = 1000
     private val logLock = Any()
 
+    private fun appDataDir(context: Context): File {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            context.dataDir
+        } else {
+            File(context.applicationInfo.dataDir)
+        }
+    }
+
     fun logEvent(context: Context, level: String, message: String) {
         try {
             val cleanLevel = when (level.trim().uppercase(Locale.US)) {
@@ -64,7 +72,7 @@ object AndroidAuditBridge {
             val line = "[$ts] [$cleanLevel] [android-bridge] $cleaned$suffix\n"
 
             synchronized(logLock) {
-                val logFile = File(context.filesDir, LOG_FILE_NAME)
+                val logFile = File(appDataDir(context), LOG_FILE_NAME)
                 if (logFile.exists() && logFile.length() + line.toByteArray(Charsets.UTF_8).size > MAX_LOG_BYTES) {
                     val data = logFile.readBytes()
                     if (data.size > TRIM_KEEP_BYTES) {
@@ -260,8 +268,9 @@ object AndroidAuditBridge {
 
         val jsonText = root.toString()
         try {
-            val tmp = File(context.filesDir, "android_telemetry.json.tmp")
-            val dst = File(context.filesDir, "android_telemetry.json")
+            val dataDir = appDataDir(context)
+            val tmp = File(dataDir, "android_telemetry.json.tmp")
+            val dst = File(dataDir, "android_telemetry.json")
             tmp.writeText(jsonText, Charsets.UTF_8)
             tmp.renameTo(dst)
         } catch (t: Throwable) {

@@ -23,37 +23,7 @@ impl AuditCheck for RemoteDebugAudit {
         let mut checked_any = false;
         let native = read_native_telemetry();
 
-        // 1. Network ADB over TCP (`service.adb.tcp.port` / `persist.adb.tcp.port`)
-        let tcp_port = read_android_prop("service.adb.tcp.port")
-            .and_then(|v| parse_active_adb_tcp_port(&v))
-            .or_else(|| {
-                read_android_prop("persist.adb.tcp.port")
-                    .and_then(|v| parse_active_adb_tcp_port(&v))
-            });
-
-        if let Some(port) = tcp_port {
-            checked_any = true;
-            any_risk = true;
-            findings.push(Finding {
-                id: Uuid::new_v4().to_string(),
-                rule_id: "AND_ADB_TCP_ENABLED".to_string(),
-                module: ModuleId::Ssh,
-                severity: Severity::Critical,
-                status: FindingStatus::Fail,
-                title: "Network ADB (TCP) is enabled".to_string(),
-                description: format!(
-                    "Android Debug Bridge is listening over TCP port {port}, allowing remote shell access over the local network."
-                ),
-                technical_evidence: format!("adb_tcp_port={port}"),
-                potential_impact: "Any device on the same Wi-Fi/LAN may install apps or execute commands over ADB.".to_string(),
-                recommended_action: "Disable Network Debugging / ADB over TCP in Developer Options immediately unless actively debugging.".to_string(),
-                component: "ADB over TCP".to_string(),
-                requires_elevation: false,
-                params: json!({ "port": port }),
-            });
-        }
-
-        // 2. USB Debugging (`adb_enabled` — native Settings.Global first)
+        // 1. Read USB Debugging (`adb_enabled`) and Wireless Debugging (`adb_wifi_enabled`)
         let adb_val = native
             .as_ref()
             .and_then(|t| t.adb_enabled.filter(|&v| v >= 0))
@@ -62,6 +32,57 @@ impl AuditCheck for RemoteDebugAudit {
                     .and_then(|s| s.parse::<i32>().ok())
             });
 
+        let wifi_adb_val = native
+            .as_ref()
+            .and_then(|t| t.adb_wifi_enabled.filter(|&v| v >= 0))
+            .or_else(|| {
+                read_android_setting("global", "adb_wifi_enabled")
+                    .and_then(|s| s.parse::<i32>().ok())
+            });
+
+        // 2. Network ADB over TCP (`service.adb.tcp.port` / `persist.adb.tcp.port`)
+        //    Verify actual `adbd` daemon state (`init.svc.adbd`) to avoid false positives on OEM
+        //    factory properties such as realme/ColorOS `persist.adb.tcp.port=6776` when ADB is off.
+        let adbd_state = read_android_prop("init.svc.adbd");
+        let tcp_prop = read_android_prop("service.adb.tcp.port")
+            .and_then(|v| parse_active_adb_tcp_port(&v).map(|p| ("service.adb.tcp.port", p)))
+            .or_else(|| {
+                read_android_prop("persist.adb.tcp.port")
+                    .and_then(|v| parse_active_adb_tcp_port(&v).map(|p| ("persist.adb.tcp.port", p)))
+            });
+
+        if let Some((prop_name, port)) = tcp_prop {
+            if is_adb_tcp_actually_active(adbd_state.as_deref(), adb_val, wifi_adb_val) {
+                checked_any = true;
+                any_risk = true;
+                let adbd_display = adbd_state.as_deref().unwrap_or("unavailable");
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "AND_ADB_TCP_ENABLED".to_string(),
+                    module: ModuleId::Ssh,
+                    severity: Severity::Critical,
+                    status: FindingStatus::Fail,
+                    title: "Network ADB (TCP) is enabled".to_string(),
+                    description: format!(
+                        "Android Debug Bridge is listening over TCP port {port}, allowing remote shell access over the local network."
+                    ),
+                    technical_evidence: format!(
+                        "{prop_name}={port}; init.svc.adbd={adbd_display}"
+                    ),
+                    potential_impact: "Any device on the same Wi-Fi/LAN may install apps or execute commands over ADB.".to_string(),
+                    recommended_action: "Disable Network Debugging / ADB over TCP in Developer Options immediately unless actively debugging.".to_string(),
+                    component: "ADB over TCP".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "port": port,
+                        "source": prop_name,
+                        "adbdState": adbd_display,
+                    }),
+                });
+            }
+        }
+
+        // 3. Evaluate USB Debugging (`adb_enabled`)
         if let Some(adb) = adb_val {
             checked_any = true;
             if adb == 1 {
@@ -86,15 +107,7 @@ impl AuditCheck for RemoteDebugAudit {
             limitations.push("ADB USB setting was not readable on this device.".to_string());
         }
 
-        // 3. Wireless Debugging (`adb_wifi_enabled`)
-        let wifi_adb_val = native
-            .as_ref()
-            .and_then(|t| t.adb_wifi_enabled.filter(|&v| v >= 0))
-            .or_else(|| {
-                read_android_setting("global", "adb_wifi_enabled")
-                    .and_then(|s| s.parse::<i32>().ok())
-            });
-
+        // 4. Evaluate Wireless Debugging (`adb_wifi_enabled`)
         if let Some(wifi_adb) = wifi_adb_val {
             checked_any = true;
             if wifi_adb == 1 {
@@ -148,6 +161,13 @@ impl AuditCheck for RemoteDebugAudit {
         }
 
         if checked_any && !any_risk {
+            let tcp_note = match tcp_prop {
+                Some((prop_name, port)) => format!(
+                    "adb_tcp_port=inactive ({prop_name}={port}, init.svc.adbd={})",
+                    adbd_state.as_deref().unwrap_or("unavailable")
+                ),
+                None => "adb_tcp_port=off".to_string(),
+            };
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
                 rule_id: "AND_REMOTE_DEBUG_DISABLED".to_string(),
@@ -156,7 +176,9 @@ impl AuditCheck for RemoteDebugAudit {
                 status: FindingStatus::Pass,
                 title: "ADB remote and USB debugging are disabled".to_string(),
                 description: "No active USB ADB, Wireless ADB, or TCP ADB debugging services were detected.".to_string(),
-                technical_evidence: "adb_enabled=0; adb_wifi_enabled=0; adb_tcp_port=off".to_string(),
+                technical_evidence: format!(
+                    "adb_enabled=0; adb_wifi_enabled=0; {tcp_note}"
+                ),
                 potential_impact: "Remote debugging attack surface is minimized.".to_string(),
                 recommended_action: "Keep ADB debugging disabled during normal use.".to_string(),
                 component: "Android Remote Debugging".to_string(),
@@ -209,6 +231,20 @@ pub(crate) fn parse_active_adb_tcp_port(raw: &str) -> Option<u16> {
     }
 }
 
+/// Determines whether a configured `*.adb.tcp.port` property represents a live listening `adbd` daemon.
+/// If `init.svc.adbd` is readable, `adbd` MUST be `"running"`.
+/// If `init.svc.adbd` is blocked by SELinux (`None`), require `adb_enabled == 1` or `adb_wifi_enabled == 1`.
+pub(crate) fn is_adb_tcp_actually_active(
+    adbd_state: Option<&str>,
+    adb_enabled: Option<i32>,
+    adb_wifi_enabled: Option<i32>,
+) -> bool {
+    if let Some(state) = adbd_state.map(str::trim).filter(|s| !s.is_empty()) {
+        return state.eq_ignore_ascii_case("running");
+    }
+    adb_enabled == Some(1) || adb_wifi_enabled == Some(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,8 +252,34 @@ mod tests {
     #[test]
     fn parses_adb_tcp_port_correctly() {
         assert_eq!(parse_active_adb_tcp_port("5555"), Some(5555));
+        assert_eq!(parse_active_adb_tcp_port("6776"), Some(6776));
         assert_eq!(parse_active_adb_tcp_port("-1"), None);
         assert_eq!(parse_active_adb_tcp_port("0"), None);
         assert_eq!(parse_active_adb_tcp_port(""), None);
+    }
+
+    #[test]
+    fn ignores_oem_persist_adb_port_when_adbd_stopped_or_debugging_disabled() {
+        // realme / ColorOS factory property persist.adb.tcp.port=6776 with adbd stopped & ADB off
+        assert_eq!(parse_active_adb_tcp_port("6776"), Some(6776));
+        assert!(!is_adb_tcp_actually_active(Some("stopped"), Some(0), Some(0)));
+        assert!(!is_adb_tcp_actually_active(Some("stopped"), None, None));
+        // Even if init.svc.adbd is hidden by SELinux, do not fire when ADB toggles are off
+        assert!(!is_adb_tcp_actually_active(None, Some(0), Some(0)));
+        assert!(!is_adb_tcp_actually_active(None, None, None));
+        // Explicitly stopped daemon overrides settings toggles
+        assert!(!is_adb_tcp_actually_active(Some("stopped"), Some(1), Some(0)));
+    }
+
+    #[test]
+    fn flags_adb_tcp_when_adbd_is_running_or_active_with_hidden_svc() {
+        // Live ADB over TCP (e.g. port 5555 with running adbd)
+        assert_eq!(parse_active_adb_tcp_port("5555"), Some(5555));
+        assert!(is_adb_tcp_actually_active(Some("running"), Some(0), Some(0)));
+        assert!(is_adb_tcp_actually_active(Some("running"), Some(1), Some(0)));
+        assert!(is_adb_tcp_actually_active(Some("running"), None, None));
+        // SELinux hid init.svc.adbd, but ADB or Wireless ADB toggle is explicitly enabled
+        assert!(is_adb_tcp_actually_active(None, Some(1), Some(0)));
+        assert!(is_adb_tcp_actually_active(None, Some(0), Some(1)));
     }
 }

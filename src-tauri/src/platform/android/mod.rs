@@ -13,7 +13,7 @@ use crate::models::SystemInfo;
 use serde::Deserialize;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static APP_FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -86,16 +86,34 @@ pub(crate) struct AndroidNativeTelemetry {
     pub user_apps_sample: Vec<String>,
 }
 
-/// Reads the live JSON telemetry snapshot written by `AndroidAuditBridge.kt` inside the app's private filesDir.
+/// Reads the live JSON telemetry snapshot written by `AndroidAuditBridge.kt` inside the app's dataDir
+/// (with fallback to `dataDir/files` for backwards compatibility with older bridge builds).
 pub(crate) fn read_native_telemetry() -> Option<AndroidNativeTelemetry> {
     let dir = APP_FILES_DIR.get()?;
-    let path = dir.join("android_telemetry.json");
+    read_native_telemetry_from_dir(dir)
+}
+
+pub(crate) fn read_native_telemetry_from_dir(dir: &Path) -> Option<AndroidNativeTelemetry> {
+    let primary = dir.join("android_telemetry.json");
+    let fallback = dir.join("files").join("android_telemetry.json");
+    let path = if primary.exists() {
+        primary.clone()
+    } else if fallback.exists() {
+        fallback.clone()
+    } else {
+        primary.clone()
+    };
+
     let raw = match fs::read_to_string(&path) {
         Ok(content) => content,
         Err(err) => {
             crate::diagnostics::log_warn(
                 "android-telemetry",
-                &format!("Failed to read android_telemetry.json: {err}"),
+                &format!(
+                    "Failed to read android_telemetry.json (checked {} and {}): {err}",
+                    primary.display(),
+                    fallback.display()
+                ),
             );
             return None;
         }
@@ -105,7 +123,7 @@ pub(crate) fn read_native_telemetry() -> Option<AndroidNativeTelemetry> {
         Err(err) => {
             crate::diagnostics::log_error(
                 "android-telemetry",
-                &format!("Failed to parse android_telemetry.json: {err}"),
+                &format!("Failed to parse {}: {err}", path.display()),
             );
             None
         }
@@ -319,6 +337,39 @@ mod tests {
         assert_eq!(parse_settings_value("null\n"), None);
         assert_eq!(parse_settings_value("  "), None);
         assert_eq!(parse_settings_value("1\n"), Some("1".to_string()));
+    }
+
+    #[test]
+    fn reads_native_telemetry_from_data_dir_and_files_fallback() {
+        let base = std::env::temp_dir().join(format!(
+            "byakko-android-telemetry-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let files_dir = base.join("files");
+        fs::create_dir_all(&files_dir).expect("create temp dirs");
+
+        // Fallback path (`dataDir/files/android_telemetry.json`) works when root file is absent
+        fs::write(
+            files_dir.join("android_telemetry.json"),
+            r#"{"androidRelease":"16","sdkInt":36,"manufacturer":"realme","model":"RMX3930"}"#,
+        )
+        .expect("write fallback telemetry");
+        let from_fallback =
+            read_native_telemetry_from_dir(&base).expect("fallback telemetry should load");
+        assert_eq!(from_fallback.sdk_int, Some(36));
+        assert_eq!(from_fallback.model.as_deref(), Some("RMX3930"));
+
+        // Primary path (`dataDir/android_telemetry.json`) takes precedence over fallback
+        fs::write(
+            base.join("android_telemetry.json"),
+            r#"{"androidRelease":"16","sdkInt":36,"manufacturer":"realme","model":"RMX3930-root"}"#,
+        )
+        .expect("write primary telemetry");
+        let from_primary =
+            read_native_telemetry_from_dir(&base).expect("primary telemetry should load");
+        assert_eq!(from_primary.model.as_deref(), Some("RMX3930-root"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
