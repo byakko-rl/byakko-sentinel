@@ -264,9 +264,11 @@ pub fn run_readonly_command_with_timeout(
         .join()
         .unwrap_or_else(|_| (Vec::new(), false));
 
-    let stdout_str = String::from_utf8_lossy(&stdout_bytes).into_owned();
-    let stderr_str = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let stdout_str = decode_console_output(&stdout_bytes);
+    let stderr_str = decode_console_output(&stderr_bytes);
     let elapsed_ms = start.elapsed().as_millis();
+
+    let is_expected_reg_missing = binary == AllowedBinary::WinReg && exit_code == Some(1);
 
     if timed_out {
         crate::diagnostics::log_warn(
@@ -277,7 +279,7 @@ pub fn run_readonly_command_with_timeout(
                 timeout.as_millis()
             ),
         );
-    } else if exit_code != Some(0) {
+    } else if exit_code != Some(0) && !is_expected_reg_missing {
         crate::diagnostics::log_warn(
             "cmd",
             &format!(
@@ -519,8 +521,8 @@ pub fn run_self_windows_elevated_probe(
         .join()
         .unwrap_or_else(|_| (Vec::new(), false));
 
-    let stdout_str = String::from_utf8_lossy(&stdout_bytes).into_owned();
-    let stderr_str = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let stdout_str = decode_console_output(&stdout_bytes);
+    let stderr_str = decode_console_output(&stderr_bytes);
     let elapsed_ms = start.elapsed().as_millis();
 
     if timed_out {
@@ -797,6 +799,48 @@ pub fn run_self_privileged_probe(
     })
 }
 
+/// Pure-safe IBM/DOS CP866 high-byte (0x80..=0xFF) table for decoding Russian Windows
+/// OEM console output (`schtasks.exe`, `reg.exe`, `netstat.exe`, `manage-bde.exe`)
+/// without any `unsafe` FFI calls.
+#[cfg(any(target_os = "windows", test))]
+const CP866_HIGH: [char; 128] = [
+    'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П',
+    'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я',
+    'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
+    '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣', '║', '╗', '╝', '╜', '╛', '┐',
+    '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧',
+    '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀',
+    'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
+    'Ё', 'ё', 'Є', 'є', 'Ї', 'ї', 'Ў', 'ў', '°', '∙', '·', '√', '№', '¤', '■', '\u{00A0}',
+];
+
+/// Decodes raw console output bytes: returns valid UTF-8 verbatim (preserving PowerShell
+/// UTF-8 and Unix outputs), and falls back to CP866 OEM decoding on Windows when
+/// legacy console utilities emit non-UTF-8 OEM bytes.
+pub(crate) fn decode_console_output(bytes: &[u8]) -> String {
+    if let Ok(utf8) = std::str::from_utf8(bytes) {
+        return utf8.to_string();
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for &b in bytes {
+            if b < 0x80 {
+                out.push(char::from(b));
+            } else {
+                out.push(CP866_HIGH[(b - 0x80) as usize]);
+            }
+        }
+        out
+    }
+
+    #[cfg(not(any(target_os = "windows", test)))]
+    {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,5 +889,28 @@ mod tests {
             assert!(out.success());
             assert!(out.stdout.starts_with("root:"));
         }
+    }
+
+    #[test]
+    fn decodes_windows_cp866_console_output_and_preserves_utf8() {
+        // Valid UTF-8 must pass through unchanged
+        let utf8 = "Готово / Ready / Обработчик COM";
+        assert_eq!(decode_console_output(utf8.as_bytes()), utf8);
+
+        // CP866 bytes for "Готово"
+        let cp866_gotovo: &[u8] = &[0x83, 0xAE, 0xE2, 0xAE, 0xA2, 0xAE];
+        assert_eq!(decode_console_output(cp866_gotovo), "Готово");
+
+        // CP866 bytes for "Выполняется"
+        let cp866_running: &[u8] = &[
+            0x82, 0xEB, 0xAF, 0xAE, 0xAB, 0xAD, 0xEF, 0xA5, 0xE2, 0xE1, 0xEF,
+        ];
+        assert_eq!(decode_console_output(cp866_running), "Выполняется");
+
+        // CP866 bytes for "Обработчик COM"
+        let cp866_com: &[u8] = &[
+            0x8E, 0xA1, 0xE0, 0xA0, 0xA1, 0xAE, 0xE2, 0xE7, 0xA8, 0xAA, b' ', b'C', b'O', b'M',
+        ];
+        assert_eq!(decode_console_output(cp866_com), "Обработчик COM");
     }
 }

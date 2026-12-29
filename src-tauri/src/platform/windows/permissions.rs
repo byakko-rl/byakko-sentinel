@@ -109,7 +109,7 @@ impl AuditCheck for PermissionsAudit {
                     description: "The local Guest account (SID *-501) is currently enabled.".to_string(),
                     technical_evidence: "Local account with SID ending in -501 has Enabled=True.".to_string(),
                     potential_impact: "Permits unauthenticated or low-trust local/network guest sign-ins.".to_string(),
-                    recommended_action: "Disable the Guest account via elevated PowerShell: `Disable-LocalUser -Name Guest` (or Computer Management -> Local Users).".to_string(),
+                    recommended_action: "Disable the Guest account via elevated PowerShell (locale-independent by SID): `Get-LocalUser | Where-Object {$_.SID -like '*-501'} | Disable-LocalUser` (or Computer Management -> Local Users).".to_string(),
                     component: "local-users".to_string(),
                     requires_elevation: false,
                     params: json!({}),

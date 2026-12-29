@@ -294,6 +294,7 @@ export function NumberStepper({
         id={id}
         type="text"
         inputMode="numeric"
+        data-tv-skip="true"
         aria-label={ariaLabel}
         value={text}
         onChange={(e) => handleInputChange(e.target.value)}

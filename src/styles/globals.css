@@ -369,6 +369,14 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+:root[data-tv="true"] button:focus,
+:root[data-tv="true"] a:focus,
+:root[data-tv="true"] [tabindex]:focus {
+  outline: 2.5px solid var(--byakko-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--byakko-accent-soft);
+}
+
 .safe-area-top {
   padding-top: env(safe-area-inset-top, 0px);
 }

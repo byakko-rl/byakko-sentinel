@@ -64,7 +64,10 @@ export function Layout({
       }`}
     >
       {/* Top Application Header */}
-      <header className="safe-area-top flex min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] pr-3 md:pr-4">
+      <header
+        data-tv-zone="header"
+        className="safe-area-top flex min-h-[46px] shrink-0 items-center justify-between gap-2 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)] pr-3 md:pr-4"
+      >
         <div className="flex h-[46px] items-center min-w-0">
           {/* Hamburger slot aligned directly above the 56px navigation rail (desktop/tablet/TV) */}
           <div className="hidden md:flex h-full w-[56px] shrink-0 items-center justify-center border-r border-[var(--byakko-border)]">
@@ -124,6 +127,7 @@ export function Layout({
 
           <button
             type="button"
+            data-tv-primary-action="true"
             disabled={runningAudit || !canRunAudit}
             onClick={onRunFullAudit}
             className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
@@ -145,6 +149,7 @@ export function Layout({
       {/* Main Body: Expandable Left Rail (md+) + Active View */}
       <div className="flex flex-1 min-h-0">
         <nav
+          data-tv-zone="nav"
           aria-label="Main navigation"
           className={`hidden md:flex shrink-0 flex-col gap-1.5 overflow-hidden border-r border-[var(--byakko-border)] bg-[var(--byakko-bg)] py-2.5 transition-[width] duration-150 ease-out ${
             navExpanded ? "w-[204px] px-2.5" : "w-[56px] px-[7px]"
@@ -222,7 +227,10 @@ export function Layout({
         </nav>
 
         {/* Active Workspace Pane */}
-        <div className="flex flex-1 flex-col min-w-0 min-h-0 bg-[var(--byakko-surface)]">
+        <div
+          data-tv-zone="content"
+          className="flex flex-1 flex-col min-w-0 min-h-0 bg-[var(--byakko-surface)]"
+        >
           {children}
         </div>
       </div>

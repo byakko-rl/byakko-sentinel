@@ -121,7 +121,7 @@ export function localizeWindowsV6FindingRu(
           "Запустите «Глубокий аудит (Админ)» или выполните `Get-Tpm` в PowerShell от имени администратора.",
       };
 
-    // === SMBv1 ===
+    // === SMBv1 & System SMB/NetBIOS ports ===
     case "WIN_NETWORK_SMBV1_DISABLED":
       return {
         title: "Устаревший протокол SMBv1 отключён",
@@ -131,6 +131,20 @@ export function localizeWindowsV6FindingRu(
           "Исключает риск эксплуатации классических уязвимостей SMBv1 (таких как EternalBlue / WannaCry).",
         recommendedAction: "Действий не требуется.",
       };
+
+    case "WIN_NETWORK_SMB_PORTS_LISTENING": {
+      const ports = Array.isArray(p.ports) ? p.ports.map((item) => String(item)) : [];
+      const portsLabel = ports.length > 0 ? ports.join(", ") : "139/TCP, 445/TCP";
+      return {
+        title: `Системные порты Windows SMB/NetBIOS активны (${portsLabel})`,
+        description:
+          "Встроенный системный процесс Windows `System` (PID 4) слушает штатные порты SMB/NetBIOS (`139`/`445`). Для Windows это поведение по умолчанию, но входящие подключения должны оставаться закрыты в недоверенных сетях.",
+        potentialImpact:
+          "Если в брандмауэре разрешены входящие правила «Общий доступ к файлам и принтерам» для профиля «Общедоступная сеть» или виртуальных LAN/VPN-адаптеров (например, Radmin VPN, Hamachi), общие папки могут быть доступны другим участникам сети.",
+        recommendedAction:
+          "Откройте «Брандмауэр Защитника Windows в режиме повышенной безопасности» (`wf.msc`) и убедитесь, что входящие правила «Общий доступ к файлам и принтерам» отключены для общедоступного профиля (Public) и недоверенных VPN/LAN-адаптеров.",
+      };
+    }
 
     default:
       return null;

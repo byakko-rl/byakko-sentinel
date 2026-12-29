@@ -103,15 +103,7 @@ impl AuditCheck for NetworkAudit {
         let exposed: Vec<&ListeningSocket> = sockets.iter().filter(|s| !s.is_loopback).collect();
         let loopback: Vec<&ListeningSocket> = sockets.iter().filter(|s| s.is_loopback).collect();
 
-        const SENSITIVE_PORTS: &[u16] = &[
-            21, 23, 139, 445, 2375, 3306, 3389, 5432, 5900, 5985, 6379, 27017,
-        ];
-
-        let sensitive_exposed: Vec<&ListeningSocket> = exposed
-            .iter()
-            .copied()
-            .filter(|s| SENSITIVE_PORTS.contains(&s.port))
-            .collect();
+        let (sensitive_exposed, system_smb_exposed) = partition_sensitive_sockets(&exposed);
 
         if !sensitive_exposed.is_empty() {
             let unique_ports: BTreeSet<String> = sensitive_exposed
@@ -135,11 +127,43 @@ impl AuditCheck for NetworkAudit {
                     "Sensitive ports listening on network interfaces ({})",
                     port_list.join(", ")
                 ),
-                description: "Services commonly intended for local or trusted-network access (SMB, RDP, WinRM, databases, unencrypted protocols) are listening on non-loopback addresses.".to_string(),
+                description: "Services commonly intended for local or trusted-network access (RDP, WinRM, databases, unencrypted protocols, Docker API) are listening on non-loopback addresses.".to_string(),
                 technical_evidence: evidence,
                 potential_impact: "Unless strictly blocked by Windows Defender Firewall, these services may be reachable from other hosts on the network.".to_string(),
-                recommended_action: "Bind internal services to `127.0.0.1` / `::1` when remote access is unnecessary, and verify inbound rules in Windows Defender Firewall.".to_string(),
+                recommended_action: "Bind internal services to `127.0.0.1` / `::1` when remote access is unnecessary, and verify inbound rules in Windows Defender Firewall (`wf.msc`).".to_string(),
                 component: "network".to_string(),
+                requires_elevation: false,
+                params: json!({ "ports": port_list }),
+            });
+        }
+
+        if !system_smb_exposed.is_empty() {
+            let unique_ports: BTreeSet<String> = system_smb_exposed
+                .iter()
+                .map(|s| format!("{}/{}", s.port, s.protocol))
+                .collect();
+            let port_list: Vec<String> = unique_ports.into_iter().collect();
+            let evidence = system_smb_exposed
+                .iter()
+                .map(|s| format_socket_line(s))
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            findings.push(Finding {
+                id: Uuid::new_v4().to_string(),
+                rule_id: "WIN_NETWORK_SMB_PORTS_LISTENING".to_string(),
+                module: ModuleId::Network,
+                severity: Severity::Low,
+                status: FindingStatus::Warn,
+                title: format!(
+                    "Windows System SMB/NetBIOS ports listening ({})",
+                    port_list.join(", ")
+                ),
+                description: "The built-in Windows `System` process (PID 4) is listening on standard SMB/NetBIOS ports (`139`/`445`). This is normal by default on Windows, but inbound access should remain blocked on untrusted networks.".to_string(),
+                technical_evidence: evidence,
+                potential_impact: "If File and Printer Sharing inbound rules are allowed on Public networks or virtual LAN/VPN adapters (such as Radmin VPN or Hamachi), shared folders may be exposed to other peers.".to_string(),
+                recommended_action: "Open Windows Defender Firewall with Advanced Security (`wf.msc`) and verify that inbound \"File and Printer Sharing\" rules are disabled for the Public profile and any untrusted VPN/LAN adapters.".to_string(),
+                component: "windows-smb".to_string(),
                 requires_elevation: false,
                 params: json!({ "ports": port_list }),
             });
@@ -430,6 +454,39 @@ fn is_loopback_addr(addr: &str) -> bool {
     addr.starts_with("127.") || addr == "[::1]" || addr == "::1"
 }
 
+const SENSITIVE_PORTS: &[u16] = &[
+    21, 23, 139, 445, 2375, 3306, 3389, 5432, 5900, 5985, 6379, 27017,
+];
+
+fn is_system_smb_socket(s: &ListeningSocket) -> bool {
+    (s.port == 139 || s.port == 445)
+        && (s.pid == 4
+            || s.process_name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case("System")))
+}
+
+/// Splits non-loopback sensitive sockets into:
+/// - `other_sensitive`: third-party/non-System sensitive services (DBs, Redis, RDP, Docker API, etc.)
+/// - `system_smb`: built-in Windows `System` (PID 4) listening on SMB/NetBIOS ports `139`/`445`.
+fn partition_sensitive_sockets<'a>(
+    exposed: &[&'a ListeningSocket],
+) -> (Vec<&'a ListeningSocket>, Vec<&'a ListeningSocket>) {
+    let mut other_sensitive = Vec::new();
+    let mut system_smb = Vec::new();
+    for &sock in exposed {
+        if !SENSITIVE_PORTS.contains(&sock.port) {
+            continue;
+        }
+        if is_system_smb_socket(sock) {
+            system_smb.push(sock);
+        } else {
+            other_sensitive.push(sock);
+        }
+    }
+    (other_sensitive, system_smb)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +557,39 @@ Active Connections
             evaluate_smbv1_state(None, None, Some(false)),
             SmbV1State::Disabled(_)
         ));
+    }
+
+    #[test]
+    fn partitions_system_smb_ports_separately_from_third_party_sensitive_ports() {
+        let mut pid_map = HashMap::new();
+        pid_map.insert(4, "System".to_string());
+        pid_map.insert(2200, "mysqld.exe".to_string());
+        pid_map.insert(3300, "redis-server.exe".to_string());
+
+        // Case 1: Only built-in System (PID 4) on 139/445 -> NOT flagged as High/Fail third-party sensitive
+        let netstat_smb_only = r#"
+  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4
+  TCP    192.168.1.10:139       0.0.0.0:0              LISTENING       4
+"#;
+        let sockets1 = parse_netstat_ano(netstat_smb_only, &pid_map);
+        let exposed1: Vec<&ListeningSocket> = sockets1.iter().filter(|s| !s.is_loopback).collect();
+        let (other1, smb1) = partition_sensitive_sockets(&exposed1);
+        assert!(other1.is_empty());
+        assert_eq!(smb1.len(), 2);
+
+        // Case 2: Third-party DB/Redis ports (3306, 6379) alongside System 445 -> properly separated
+        let netstat_mixed = r#"
+  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING       4
+  TCP    0.0.0.0:3306           0.0.0.0:0              LISTENING       2200
+  TCP    0.0.0.0:6379           0.0.0.0:0              LISTENING       3300
+"#;
+        let sockets2 = parse_netstat_ano(netstat_mixed, &pid_map);
+        let exposed2: Vec<&ListeningSocket> = sockets2.iter().filter(|s| !s.is_loopback).collect();
+        let (other2, smb2) = partition_sensitive_sockets(&exposed2);
+        assert_eq!(smb2.len(), 1);
+        assert_eq!(smb2[0].port, 445);
+        assert_eq!(other2.len(), 2);
+        assert!(other2.iter().any(|s| s.port == 3306));
+        assert!(other2.iter().any(|s| s.port == 6379));
     }
 }

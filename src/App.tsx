@@ -160,6 +160,7 @@ function AppContent({
               latestAudit={latestAudit}
               runningAudit={runningAudit}
               canRunAudit={canRunAudit}
+              isTv={isTv}
               onRunFullAudit={() => void onRunAudit(undefined)}
               onOpenElevatedAudit={onOpenElevatedAudit}
               onAuditUpdated={onAuditUpdated}
@@ -189,7 +190,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.6.1"}
+              appVersion={appInfo?.version ?? "0.6.2"}
               osFamily={osFamily}
               canUseDesktopRuntime={canRunAudit}
               onOpenElevatedAudit={onOpenElevatedAudit}

@@ -2,6 +2,18 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.6.2] - 2026-12-30
+
+### Russian Windows 11 Fixes & Android TV D-Pad + Banner Overhaul
+- **Windows 10/11 Fixes**:
+  - Added pure-safe OEM CP866 console decoding in `command_runner` so Russian Windows `schtasks.exe`, `reg.exe`, `netstat.exe`, and `manage-bde.exe` output renders cleanly in reports and `diagnostics.log` instead of garbled characters.
+  - Updated the Guest account disable recommendation (`WIN_PERMISSIONS_GUEST_ENABLED`) to a locale-independent SID command (`Get-LocalUser | Where-Object {$_.SID -like '*-501'} | Disable-LocalUser`).
+  - Separated built-in Windows `System` (PID 4) SMB/NetBIOS ports (`139`/`445`) into a dedicated `WIN_NETWORK_SMB_PORTS_LISTENING` (`Low / Warn`) finding with proper `wf.msc` File and Printer Sharing guidance, keeping `NETWORK_SENSITIVE_PORT_EXPOSED` (`High / Fail`) strictly for third-party sensitive ports.
+  - Suppressed expected `WinReg exited with Some(1)` warning noise in `diagnostics.log` when checking optional registry keys.
+- **Android TV Overhaul**:
+  - Replaced the legacy vector TV banner with a crisp `640×360` PNG banner featuring the real Arctic Fox Shield emblem and `BYAKKO SENTINEL` lettering.
+  - Rebuilt D-pad spatial navigation (`useSpatialNavigation.ts`) with zone-aware edge-to-edge movement (`header` / `nav` / `content` / `detail`), high-visibility TV focus ring, one-press jump up to **Run Full Audit**, and zero unexpected on-screen keyboard popups on text/numeric inputs (including Overview search and Settings retention stepper).
+
 ## [0.6.1] - 2026-12-29
 
 ### Streamlined Risk Acceptance on Overview

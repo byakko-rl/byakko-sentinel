@@ -1039,7 +1039,7 @@ export function localizeFinding(
         potentialImpact:
           "Допускает вход в систему под недоверенной гостевой учётной записью.",
         recommendedAction:
-          "Отключите учётную запись Гость в PowerShell от администратора: `Disable-LocalUser -Name Guest`.",
+          "Отключите учётную запись «Гость» в PowerShell от администратора (независимо от языка Windows, по SID): `Get-LocalUser | Where-Object {$_.SID -like '*-501'} | Disable-LocalUser`.",
       };
 
     case "WIN_PERMISSIONS_MANY_ADMINS": {

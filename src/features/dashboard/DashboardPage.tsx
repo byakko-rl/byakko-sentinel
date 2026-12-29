@@ -65,6 +65,7 @@ interface DashboardPageProps {
   latestAudit: AuditRun | null;
   runningAudit: boolean;
   canRunAudit: boolean;
+  isTv?: boolean;
   onRunFullAudit: () => void;
   onOpenElevatedAudit: () => void;
   onAuditUpdated?: (audit: AuditRun) => void;
@@ -119,6 +120,7 @@ export function DashboardPage({
   latestAudit,
   runningAudit,
   canRunAudit,
+  isTv = false,
   onRunFullAudit,
   onOpenElevatedAudit,
   onAuditUpdated,
@@ -529,13 +531,15 @@ export function DashboardPage({
                 </button>
               </div>
 
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t("findings.searchShort")}
-                className="min-w-[140px] flex-1 max-w-[220px] rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] outline-none focus:border-[var(--byakko-accent)]"
-              />
+              {!isTv && (
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={t("findings.searchShort")}
+                  className="min-w-[140px] flex-1 max-w-[220px] rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] outline-none focus:border-[var(--byakko-accent)]"
+                />
+              )}
 
               <DarkSelect
                 compact
@@ -790,6 +794,7 @@ export function DashboardPage({
 
           {/* Right Pane (Desktop/TV lg+) OR Full-Screen Swipeable Detail Sheet (Mobile < lg) */}
           <aside
+            data-tv-zone="detail"
             onTouchStart={(e) => {
               const t0 = e.touches[0];
               if (t0) {
