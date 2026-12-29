@@ -1,0 +1,80 @@
+name: Bug Report
+description: Report a bug, false positive, or platform/OEM edge case in Byakko Sentinel
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill out the details below so we can reproduce and fix it quickly.
+        If this is a **security vulnerability** in Byakko Sentinel itself, please follow [SECURITY.md](https://github.com/byakko-rl/byakko-sentinel/blob/main/SECURITY.md) instead of opening a public issue.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / OS
+      description: Which operating system are you running Byakko Sentinel on?
+      options:
+        - Linux (Ubuntu / Debian)
+        - Linux (Fedora / RHEL / openSUSE)
+        - Linux (Arch / Manjaro / Other)
+        - Windows 10 / 11
+        - Android (Phone / Tablet)
+        - Android TV / Google TV
+    validations:
+      required: true
+
+  - type: input
+    id: os_version
+    attributes:
+      label: OS Version & Device / Distro Details
+      description: e.g. Ubuntu 24.04, Fedora 41, Windows 11 24H2 (RU), Android 14 (Samsung), Android TV 12 (Xiaomi Box)
+      placeholder: "Ubuntu 24.04 LTS"
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Byakko Sentinel Version
+      description: Shown in Settings → Updates (e.g. v0.6.2)
+      placeholder: "v0.6.2"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: What did you do right before the issue happened?
+      placeholder: |
+        1. Open Byakko Sentinel
+        2. Run Full Audit / Deep Audit
+        3. Inspect module '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to see, and what happened instead? (For false positives, include the Rule ID if visible.)
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics_log
+    attributes:
+      label: Local Diagnostics Log (Optional)
+      description: |
+        You can export `diagnostics.log` (`.txt`) from **Settings → Diagnostics Logs** or **Reports & History → Save Logs (.txt)** and paste relevant lines or drag-and-drop the file here.
+        **Privacy reminder:** Please review the log before posting and redact any hostnames, usernames, or local paths you do not want to share publicly.
+      render: text
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy & Log Review
+      options:
+        - label: I reviewed any attached screenshots or `diagnostics.log` snippets to ensure no personal data or secrets are included.
+          required: true

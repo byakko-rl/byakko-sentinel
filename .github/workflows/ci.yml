@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: TypeScript, i18n, Rust Tests & Clippy (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri 2 Ubuntu dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run TypeScript & Vite build check
+        run: npx tsc --noEmit && npm run build
+
+      - name: Verify 100% EN/RU i18n key parity
+        run: |
+          node -e '
+            const fs = require("fs");
+            const flatten = (obj, prefix = "") => {
+              const out = [];
+              for (const [k, v] of Object.entries(obj)) {
+                const key = prefix ? `${prefix}.${k}` : k;
+                if (v && typeof v === "object" && !Array.isArray(v)) {
+                  out.push(...flatten(v, key));
+                } else {
+                  out.push(key);
+                }
+              }
+              return out.sort();
+            };
+            const en = flatten(JSON.parse(fs.readFileSync("src/shared/i18n/locales/en.json", "utf8")));
+            const ru = flatten(JSON.parse(fs.readFileSync("src/shared/i18n/locales/ru.json", "utf8")));
+            const enSet = new Set(en);
+            const ruSet = new Set(ru);
+            const missingInRu = en.filter((k) => !ruSet.has(k));
+            const missingInEn = ru.filter((k) => !enSet.has(k));
+            if (missingInRu.length || missingInEn.length) {
+              console.error("i18n key mismatch!", { missingInRu, missingInEn });
+              process.exit(1);
+            }
+            console.log(`i18n parity OK: ${en.length}/${ru.length} keys`);
+          '
+
+      - name: Run Rust test suite
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust Clippy (-D warnings)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

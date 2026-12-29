@@ -1,0 +1,48 @@
+name: Feature Request
+description: Suggest a new read-only security check, distro/platform enhancement, or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Byakko Sentinel**!
+        Please keep our core principles in mind:
+        - **Strictly read-only**: Byakko Sentinel never modifies OS settings, installs packages, or runs automatic fixes.
+        - **100% local-first**: Zero accounts, zero telemetry, zero required cloud APIs.
+
+  - type: dropdown
+    id: target_platform
+    attributes:
+      label: Target Platform
+      options:
+        - All Platforms
+        - Linux
+        - Windows 10 / 11
+        - Android / Android TV
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Security Gap
+      description: What security risk, misconfiguration, or workflow gap should this address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Read-Only Check or Feature
+      description: How should Byakko Sentinel inspect or present this? (If proposing a new check, mention the read-only command, file, registry key, or Android API if you know it.)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: philosophy_check
+    attributes:
+      label: Design Principles Alignment
+      options:
+        - label: This suggestion fits a strictly read-only, 100% local-first (no cloud/telemetry) model.
+          required: true

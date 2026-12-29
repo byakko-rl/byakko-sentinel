@@ -29,5 +29,10 @@ src-tauri/gen/android/app/build/
 src-tauri/gen/android/app/src/main/jniLibs/
 src-tauri/gen/android/app/src/main/assets/
 
-# Internal local strategy docs (never publish)
+# Internal local strategy & multi-agent coordination docs (never publish)
 docs/MARKETING_PLAN.md
+docs/SYNC_BOARD.md
+docs/PROJECT_CONTEXT.md
+docs/LINUX_AUDIT_REPORT.txt
+docs/WINDOWS_AUDIT.md
+docs/ANDROID_AUDIT_REPORT.txt

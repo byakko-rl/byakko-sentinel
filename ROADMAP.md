@@ -1,19 +1,25 @@
 # Roadmap — Byakko Sentinel
 
-## MVP Phases (Ubuntu / Debian Linux)
+## Completed Milestones (`v0.1.0` – `v0.6.2`)
 
-- [x] **Phase 1 — Architecture**: Environment inspection, security model, modular architecture, unprivileged constraints analysis.
-- [x] **Phase 2 — Foundation**: Tauri 2 + React + TypeScript + Tailwind setup, design system, navigation, EN (default) + RU localization, local SQLite storage with migrations and unit tests.
-- [x] **Phase 3 — Security Engine**: Safe command runner, full Linux system detection, 7 real read-only audit modules (Firewall, Updates, SSH, Network Exposure, Startup, User Permissions, System Security Config), risk classification, transparent scoring, and unit/integration tests.
-- [x] **Phase 4 — Dashboard & Audit UI**: Connect UI to live audit engine, real-time execution progress, detailed findings inspector with evidence & recommendations, transparent score breakdown.
-- [x] **Phase 5 — Reports & History**: Audit history browser, side-by-side audit comparison (diff), JSON and standalone XSS-safe HTML export.
-- [x] **Phase 6 — Quality Assurance & Packaging**: Full test suite, permission & command safety audit, end-to-end verification, distributable Ubuntu `.deb` package.
+- [x] **MVP Foundation (`v0.1.0` – `v0.4.0`)**: Tauri 2 + Rust + React + SQLite architecture, strictly read-only command runner, 8 Ubuntu/Debian Linux audit modules, one-shot `pkexec` Deep Audit, transparent scoring, audit history & side-by-side diff, standalone XSS-safe HTML (strict CSP) & JSON reports in EN/RU, opt-in signed auto-updater.
+- [x] **Windows 10/11 & Unified Branding (`v0.5.0` – `v0.5.2`)**: Native Windows read-only engine across all 8 modules with UAC Deep Audit and NSIS `.exe` installer; unified Arctic Fox in Shield emblem across Linux, Windows, and Android; automated signed GitHub Releases CI.
+- [x] **Android & Android TV + Local Diagnostics (`v0.5.1` – `v0.5.4`)**: Hybrid Rust + Kotlin read-only telemetry bridge, Android 16 & OEM hardening (encryption, non-GMS Play Protect, system vs third-party Accessibility), in-app Android update checker, adaptive UI scaling, and local-only `diagnostics.log` export/share.
+- [x] **Public Open-Source Release (`v0.5.4`)**: Published under **GNU GPLv3** with brand protection notice and bilingual `README` documentation.
+- [x] **Multi-Distro Linux & Cross-Platform Engine Upgrade (`v0.6.0` – `v0.6.2`)**:
+  - **Linux**: Added read-only support for **Fedora / RHEL / Rocky / Alma / CentOS** (`dnf`, `firewalld`, SELinux), **Arch / Manjaro / EndeavourOS / CachyOS** (`checkupdates`/`pacman`), and **openSUSE / SLES** (`zypper --no-refresh`).
+  - **Windows**: Added **Scheduled Tasks**, **HVCI (Core Isolation)**, **TPM 2.0**, **SMBv1**, OEM CP866 Russian console decoding, and locale-independent Guest SID checks.
+  - **Android & Android TV**: Added **Private DNS (DoT)**, **Sideloaded APK** detector, **Device Admin** audit, crisp PNG TV launcher banner, and rebuilt zone-aware **D-pad spatial navigation**.
+  - **Local Risk Acceptance**: Added **I accept the risk** / **Restore to score** directly on Overview (SQLite Schema v2 `accepted_risks`) with live score recalculation and **Accepted** filter tab.
 
-## Post-MVP Platform Expansion & Features (Sequential)
+## Upcoming Releases
 
-1. **Opt-in Signed Auto-Updater (GitHub Releases)**: Cryptographically signed application updates via `tauri-plugin-updater` and GitHub Releases (`latest.json` + signature verification), with explicit user toggle in Settings so offline/air-gapped mode remains strictly preserved.
-2. **Other Linux Distributions**: Fedora/RHEL (`dnf`, `firewalld`, SELinux), Arch Linux (`pacman`), openSUSE (`zypper`).
-3. **Windows 10 / 11**: Windows Defender Firewall, Windows Update status, OpenSSH Server, listening ports, startup registry/tasks, Administrator group membership, BitLocker / UAC posture.
-4. **Android**: Mobile-adapted local device posture auditing (OS patch level, security settings, permissions, network exposure) via Tauri Mobile.
-5. **Additional Languages**: Expand localization dictionaries based on demand and maintenance value.
-6. **Opt-in Guided Remediation (Future)**: Explicit per-action user confirmation and command preview—never automatic.
+- [ ] **`v0.6.3` — Universal Linux Packaging & Automated CI**:
+  - Add `.rpm` (Fedora / RHEL / openSUSE) and `.AppImage` (Arch / Universal Linux) bundles alongside `.deb`, `.exe`, and `.apk` in automated GitHub Releases.
+  - Public GitHub Actions CI (`tsc`, `vite build`, 100% EN/RU i18n parity check, `cargo test`, `cargo clippy --all-targets -- -D warnings`).
+- [ ] **`v0.7.0` — Targeted Module Re-Scan & Offline Device Hub**:
+  - One-click re-scan of individual modules after manual hardening without running a full audit.
+  - Offline **Device Hub** (import/compare standalone JSON reports from multiple personal devices locally, with zero cloud sync).
+- [ ] **Future Exploration**:
+  - Additional UI/report languages driven by community demand.
+  - **Opt-in Guided Remediation**: Explicit per-action user confirmation and inspectable command preview — strictly never automatic.
