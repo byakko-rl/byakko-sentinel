@@ -2,6 +2,15 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.6.3] - 2026-12-30
+
+### Linux `.rpm` & `.AppImage` Packages + Repository & CI Polish
+- **Expanded Linux Packaging**:
+  - Added signed **`.rpm`** (Fedora, RHEL, Rocky, Alma, openSUSE) and universal **`.AppImage`** (Arch, Manjaro, and other Linux distributions) release artifacts alongside `.deb`, Windows `.exe`, and Android universal `.apk`.
+- **CI & Repository Infrastructure**:
+  - Added automated GitHub Actions `CI` workflow verifying TypeScript, Vite production build, 100% EN/RU i18n key parity, Rust test suite, and Clippy (`-D warnings`) on every push and pull request.
+  - Updated `README.md`, `README.ru.md`, `ARCHITECTURE.md`, and `ROADMAP.md` with sanitized `v0.6.x` desktop/Android screenshots, added `CONTRIBUTING.md`, and introduced GitHub Issue & PR templates (including local `diagnostics.log` bug report guidance).
+
 ## [0.6.2] - 2026-12-30
 
 ### Russian Windows 11 Fixes & Android TV D-Pad + Banner Overhaul
