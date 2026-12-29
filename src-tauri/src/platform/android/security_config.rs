@@ -167,15 +167,18 @@ impl AuditCheck for SecurityConfigAudit {
             }
         }
 
-        // 4. Storage Encryption (`ro.crypto.state` with DevicePolicyManager fallback)
-        let crypto_state = read_android_prop("ro.crypto.state").or_else(|| {
-            read_native_telemetry()
-                .and_then(|t| t.dpm_encryption_status)
-                .filter(|s| s != "unknown")
-        });
-        if let Some(crypto_state) = crypto_state {
-            let crypto_type = read_android_prop("ro.crypto.type").unwrap_or_else(|| "unknown".to_string());
-            if crypto_state.eq_ignore_ascii_case("encrypted") {
+        // 4. Storage Encryption (`ro.crypto.state` + DevicePolicyManager cross-check)
+        let prop_crypto_state = read_android_prop("ro.crypto.state");
+        let dpm_status = read_native_telemetry().and_then(|t| t.dpm_encryption_status);
+        let crypto_type = read_android_prop("ro.crypto.type").unwrap_or_else(|| "unknown".to_string());
+        let prop_display = prop_crypto_state.as_deref().unwrap_or("unavailable");
+        let dpm_display = dpm_status.as_deref().unwrap_or("unavailable");
+        let enc_evidence = format!(
+            "ro.crypto.state={prop_display}; ro.crypto.type={crypto_type}; dpm.storageEncryptionStatus={dpm_display}"
+        );
+
+        match evaluate_storage_encryption(prop_crypto_state.as_deref(), dpm_status.as_deref()) {
+            StorageEncryptionVerdict::Encrypted => {
                 findings.push(Finding {
                     id: Uuid::new_v4().to_string(),
                     rule_id: "AND_ENCRYPTION_ENABLED".to_string(),
@@ -184,16 +187,25 @@ impl AuditCheck for SecurityConfigAudit {
                     status: FindingStatus::Pass,
                     title: "Device storage encryption is enabled".to_string(),
                     description: format!(
-                        "User data storage is encrypted (ro.crypto.state=encrypted, type={crypto_type})."
+                        "User data storage is encrypted (ro.crypto.state={prop_display}, type={crypto_type})."
                     ),
-                    technical_evidence: format!("ro.crypto.state={crypto_state}; ro.crypto.type={crypto_type}"),
+                    technical_evidence: enc_evidence,
                     potential_impact: "Protects stored data if the device is lost or stolen.".to_string(),
                     recommended_action: "Ensure a strong screen lock PIN/passphrase is set on smartphones.".to_string(),
                     component: "Storage Encryption".to_string(),
                     requires_elevation: false,
-                    params: json!({ "type": crypto_type }),
+                    params: json!({
+                        "type": crypto_type,
+                        "roCryptoState": prop_display,
+                        "dpmStatus": dpm_display,
+                    }),
                 });
-            } else {
+            }
+            StorageEncryptionVerdict::Disabled => {
+                let reported_state = prop_crypto_state
+                    .as_deref()
+                    .or(dpm_status.as_deref())
+                    .unwrap_or("unencrypted");
                 findings.push(Finding {
                     id: Uuid::new_v4().to_string(),
                     rule_id: "AND_ENCRYPTION_DISABLED".to_string(),
@@ -202,16 +214,21 @@ impl AuditCheck for SecurityConfigAudit {
                     status: FindingStatus::Fail,
                     title: "Device storage encryption is disabled".to_string(),
                     description: format!(
-                        "Device reports ro.crypto.state={crypto_state}, indicating unencrypted user data."
+                        "Device reports storage encryption state '{reported_state}', indicating unencrypted user data."
                     ),
-                    technical_evidence: format!("ro.crypto.state={crypto_state}; ro.crypto.type={crypto_type}"),
+                    technical_evidence: enc_evidence,
                     potential_impact: "Stored credentials, tokens, and personal data can be read directly from flash storage.".to_string(),
                     recommended_action: "Enable device encryption in Settings → Security (or avoid storing sensitive accounts on unencrypted TV boxes).".to_string(),
                     component: "Storage Encryption".to_string(),
                     requires_elevation: false,
-                    params: json!({ "state": crypto_state }),
+                    params: json!({
+                        "state": reported_state,
+                        "roCryptoState": prop_display,
+                        "dpmStatus": dpm_display,
+                    }),
                 });
             }
+            StorageEncryptionVerdict::Unknown => {}
         }
 
         // 5. Kernel ASLR (`/proc/sys/kernel/randomize_va_space`) if readable
@@ -280,6 +297,42 @@ pub(crate) fn parse_selinux_value(raw: &str) -> Option<SeLinuxMode> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StorageEncryptionVerdict {
+    Encrypted,
+    Disabled,
+    Unknown,
+}
+
+/// Evaluates Android storage encryption across `ro.crypto.state` and `DevicePolicyManager`.
+/// `ro.crypto.state=encrypted` takes precedence over DPM `unsupported`/`unencrypted`, which
+/// commonly occurs on Android TV boxes and certain OEM ROMs.
+pub(crate) fn evaluate_storage_encryption(
+    ro_crypto_state: Option<&str>,
+    dpm_status: Option<&str>,
+) -> StorageEncryptionVerdict {
+    let prop = ro_crypto_state.map(str::trim).filter(|s| !s.is_empty());
+    let dpm = dpm_status.map(str::trim).filter(|s| !s.is_empty());
+
+    if prop.is_some_and(|s| s.eq_ignore_ascii_case("encrypted")) {
+        return StorageEncryptionVerdict::Encrypted;
+    }
+    if dpm.is_some_and(|s| s.eq_ignore_ascii_case("encrypted")) {
+        return StorageEncryptionVerdict::Encrypted;
+    }
+    if prop.is_some_and(|s| {
+        s.eq_ignore_ascii_case("unencrypted") || s.eq_ignore_ascii_case("unsupported")
+    }) {
+        return StorageEncryptionVerdict::Disabled;
+    }
+    if dpm.is_some_and(|s| {
+        s.eq_ignore_ascii_case("unencrypted") || s.eq_ignore_ascii_case("unsupported")
+    }) {
+        return StorageEncryptionVerdict::Disabled;
+    }
+    StorageEncryptionVerdict::Unknown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +344,37 @@ mod tests {
         assert_eq!(parse_selinux_value("0"), Some(SeLinuxMode::Permissive));
         assert_eq!(parse_selinux_value("Permissive\n"), Some(SeLinuxMode::Permissive));
         assert_eq!(parse_selinux_value(""), None);
+    }
+
+    #[test]
+    fn prioritizes_ro_crypto_state_encrypted_over_dpm_unsupported_or_inactive() {
+        assert_eq!(
+            evaluate_storage_encryption(Some("encrypted"), Some("unsupported")),
+            StorageEncryptionVerdict::Encrypted
+        );
+        assert_eq!(
+            evaluate_storage_encryption(Some("encrypted"), Some("unencrypted")),
+            StorageEncryptionVerdict::Encrypted
+        );
+        assert_eq!(
+            evaluate_storage_encryption(None, Some("encrypted")),
+            StorageEncryptionVerdict::Encrypted
+        );
+        assert_eq!(
+            evaluate_storage_encryption(Some("unencrypted"), Some("unencrypted")),
+            StorageEncryptionVerdict::Disabled
+        );
+        assert_eq!(
+            evaluate_storage_encryption(None, Some("unsupported")),
+            StorageEncryptionVerdict::Disabled
+        );
+        assert_eq!(
+            evaluate_storage_encryption(None, Some("unknown")),
+            StorageEncryptionVerdict::Unknown
+        );
+        assert_eq!(
+            evaluate_storage_encryption(None, None),
+            StorageEncryptionVerdict::Unknown
+        );
     }
 }

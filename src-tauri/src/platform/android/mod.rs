@@ -81,6 +81,8 @@ pub(crate) struct AndroidNativeTelemetry {
     #[serde(default)]
     pub unknown_sources_legacy: Option<i32>,
     #[serde(default)]
+    pub has_gms: Option<bool>,
+    #[serde(default)]
     pub user_apps_count: Option<usize>,
     #[serde(default)]
     pub user_apps_sample: Vec<String>,

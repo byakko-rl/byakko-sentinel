@@ -22,7 +22,7 @@ impl AuditCheck for ApplicationsAudit {
         let mut checked_any = false;
         let native = read_native_telemetry();
 
-        // 1. Play Protect / Package Verifier (`package_verifier_enable` — native Settings.Global first)
+        // 1. Play Protect / Package Verifier (`package_verifier_enable` + `hasGms` check)
         let verifier_val = native
             .as_ref()
             .and_then(|t| t.package_verifier_enabled.filter(|&v| v >= 0))
@@ -30,10 +30,34 @@ impl AuditCheck for ApplicationsAudit {
                 read_android_setting("global", "package_verifier_enable")
                     .and_then(|s| s.parse::<i32>().ok())
             });
+        let has_gms = native.as_ref().and_then(|t| t.has_gms);
 
-        if let Some(verifier) = verifier_val {
-            checked_any = true;
-            if verifier == 0 {
+        match evaluate_play_protect(verifier_val, has_gms) {
+            PlayProtectVerdict::NoGms => {
+                checked_any = true;
+                let ver_display = verifier_val
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "unavailable".to_string());
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "AND_PLAY_PROTECT_NO_GMS".to_string(),
+                    module: ModuleId::Applications,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Inconclusive,
+                    title: "Google Play Protect is unavailable (no Google Play Services)".to_string(),
+                    description: "This device does not have Google Play Services (com.google.android.gms) installed, so Google Play Protect cannot be verified.".to_string(),
+                    technical_evidence: format!(
+                        "hasGms=false; Settings.Global.package_verifier_enable={ver_display}"
+                    ),
+                    potential_impact: "App installation screening depends on your device vendor's store or manual verification instead of Google Play Protect.".to_string(),
+                    recommended_action: "Install apps only from trusted official stores or verified open-source repositories (e.g. F-Droid / GitHub Releases with SHA-256 checks).".to_string(),
+                    component: "Package Verifier".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "hasGms": false }),
+                });
+            }
+            PlayProtectVerdict::Disabled => {
+                checked_any = true;
                 findings.push(Finding {
                     id: Uuid::new_v4().to_string(),
                     rule_id: "AND_PLAY_PROTECT_DISABLED".to_string(),
@@ -42,14 +66,20 @@ impl AuditCheck for ApplicationsAudit {
                     status: FindingStatus::Fail,
                     title: "App package verification (Play Protect) is disabled".to_string(),
                     description: "package_verifier_enable is set to 0, disabling automatic scanning of installed apps.".to_string(),
-                    technical_evidence: "Settings.Global.package_verifier_enable=0".to_string(),
+                    technical_evidence: format!(
+                        "Settings.Global.package_verifier_enable=0; hasGms={}",
+                        has_gms.map(|b| b.to_string()).unwrap_or_else(|| "unknown".to_string())
+                    ),
                     potential_impact: "Potentially harmful applications will not be scanned before or after installation.".to_string(),
                     recommended_action: "Re-enable Google Play Protect in Play Store → Profile → Play Protect → Settings.".to_string(),
                     component: "Package Verifier".to_string(),
                     requires_elevation: false,
                     params: json!({}),
                 });
-            } else {
+            }
+            PlayProtectVerdict::Enabled => {
+                checked_any = true;
+                let verifier = verifier_val.unwrap_or(1);
                 findings.push(Finding {
                     id: Uuid::new_v4().to_string(),
                     rule_id: "AND_PLAY_PROTECT_ENABLED".to_string(),
@@ -58,7 +88,10 @@ impl AuditCheck for ApplicationsAudit {
                     status: FindingStatus::Pass,
                     title: "App package verification (Play Protect) is enabled".to_string(),
                     description: "Android package verification is active for app installations.".to_string(),
-                    technical_evidence: format!("Settings.Global.package_verifier_enable={verifier}"),
+                    technical_evidence: format!(
+                        "Settings.Global.package_verifier_enable={verifier}; hasGms={}",
+                        has_gms.map(|b| b.to_string()).unwrap_or_else(|| "unknown".to_string())
+                    ),
                     potential_impact: "Provides baseline malware screening during app installation.".to_string(),
                     recommended_action: "Keep Play Protect enabled.".to_string(),
                     component: "Package Verifier".to_string(),
@@ -66,8 +99,9 @@ impl AuditCheck for ApplicationsAudit {
                     params: json!({}),
                 });
             }
-        } else {
-            limitations.push("Package verifier status was not exposed by this firmware.".to_string());
+            PlayProtectVerdict::Unavailable => {
+                limitations.push("Package verifier status was not exposed by this firmware.".to_string());
+            }
         }
 
         // 2. Verify apps over ADB (`verifier_verify_adb_installs`)
@@ -170,6 +204,30 @@ impl AuditCheck for ApplicationsAudit {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlayProtectVerdict {
+    Enabled,
+    Disabled,
+    NoGms,
+    Unavailable,
+}
+
+/// Evaluates Play Protect status while avoiding false High/Fail on de-Googled / Huawei / AOSP TV devices
+/// that do not ship `com.google.android.gms`.
+pub(crate) fn evaluate_play_protect(
+    verifier_val: Option<i32>,
+    has_gms: Option<bool>,
+) -> PlayProtectVerdict {
+    if has_gms == Some(false) {
+        return PlayProtectVerdict::NoGms;
+    }
+    match verifier_val {
+        Some(0) => PlayProtectVerdict::Disabled,
+        Some(_) => PlayProtectVerdict::Enabled,
+        None => PlayProtectVerdict::Unavailable,
+    }
+}
+
 pub(crate) fn parse_pm_list_packages(output: &str) -> Vec<String> {
     output
         .lines()
@@ -189,5 +247,33 @@ mod tests {
         let sample = "package:com.byakko.sentinel\npackage:org.mozilla.firefox\n\n";
         let pkgs = parse_pm_list_packages(sample);
         assert_eq!(pkgs, vec!["com.byakko.sentinel", "org.mozilla.firefox"]);
+    }
+
+    #[test]
+    fn treats_missing_gms_as_inconclusive_instead_of_play_protect_disabled() {
+        assert_eq!(
+            evaluate_play_protect(Some(0), Some(false)),
+            PlayProtectVerdict::NoGms
+        );
+        assert_eq!(
+            evaluate_play_protect(None, Some(false)),
+            PlayProtectVerdict::NoGms
+        );
+        assert_eq!(
+            evaluate_play_protect(Some(0), Some(true)),
+            PlayProtectVerdict::Disabled
+        );
+        assert_eq!(
+            evaluate_play_protect(Some(0), None),
+            PlayProtectVerdict::Disabled
+        );
+        assert_eq!(
+            evaluate_play_protect(Some(1), Some(true)),
+            PlayProtectVerdict::Enabled
+        );
+        assert_eq!(
+            evaluate_play_protect(None, Some(true)),
+            PlayProtectVerdict::Unavailable
+        );
     }
 }

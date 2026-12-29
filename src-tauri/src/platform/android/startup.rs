@@ -36,24 +36,79 @@ impl AuditCheck for StartupAudit {
         if let Some(services) = acc_services {
             checked_any = true;
             if !services.is_empty() {
-                findings.push(Finding {
-                    id: Uuid::new_v4().to_string(),
-                    rule_id: "AND_ACCESSIBILITY_SERVICES_ENABLED".to_string(),
-                    module: ModuleId::Startup,
-                    severity: Severity::Medium,
-                    status: FindingStatus::Warn,
-                    title: "Accessibility services are active".to_string(),
-                    description: format!(
-                        "{} accessibility service(s) are currently enabled and can observe screen content or simulate input.",
-                        services.len()
-                    ),
-                    technical_evidence: services.join(", "),
-                    potential_impact: "Malicious or over-privileged accessibility services can read sensitive screens, capture credentials, or perform unauthorized taps.".to_string(),
-                    recommended_action: "Review Settings → Accessibility and disable any service you do not recognize or actively need.".to_string(),
-                    component: "Accessibility Services".to_string(),
-                    requires_elevation: false,
-                    params: json!({ "count": services.len(), "services": services.join(", ") }),
-                });
+                let (system_services, third_party_services) =
+                    partition_accessibility_services(&services);
+                if third_party_services.is_empty() {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_ACCESSIBILITY_SERVICES_ENABLED".to_string(),
+                        module: ModuleId::Startup,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "Only built-in system accessibility services are active".to_string(),
+                        description: format!(
+                            "{} built-in system/OEM accessibility service(s) are active; no third-party accessibility services were detected.",
+                            system_services.len()
+                        ),
+                        technical_evidence: format!(
+                            "system_only ({}): {}",
+                            system_services.len(),
+                            system_services.join(", ")
+                        ),
+                        potential_impact: "Built-in OS/vendor accessibility components are standard on stock Android firmware.".to_string(),
+                        recommended_action: "No action required unless you do not use these built-in accessibility features.".to_string(),
+                        component: "Accessibility Services".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": services.len(),
+                            "systemCount": system_services.len(),
+                            "thirdPartyCount": 0,
+                            "systemOnly": true,
+                            "services": services.join(", "),
+                        }),
+                    });
+                } else {
+                    let evidence = if system_services.is_empty() {
+                        format!(
+                            "third_party ({}): {}",
+                            third_party_services.len(),
+                            third_party_services.join(", ")
+                        )
+                    } else {
+                        format!(
+                            "third_party ({}): {}; system ({}): {}",
+                            third_party_services.len(),
+                            third_party_services.join(", "),
+                            system_services.len(),
+                            system_services.join(", ")
+                        )
+                    };
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_ACCESSIBILITY_SERVICES_ENABLED".to_string(),
+                        module: ModuleId::Startup,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: "Third-party accessibility services are active".to_string(),
+                        description: format!(
+                            "{} third-party accessibility service(s) are currently enabled and can observe screen content or simulate input.",
+                            third_party_services.len()
+                        ),
+                        technical_evidence: evidence,
+                        potential_impact: "Malicious or over-privileged third-party accessibility services can read sensitive screens, capture credentials, or perform unauthorized taps.".to_string(),
+                        recommended_action: "Review Settings → Accessibility and disable any third-party service you do not recognize or actively need.".to_string(),
+                        component: "Accessibility Services".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": services.len(),
+                            "systemCount": system_services.len(),
+                            "thirdPartyCount": third_party_services.len(),
+                            "systemOnly": false,
+                            "thirdParty": third_party_services.join(", "),
+                            "services": services.join(", "),
+                        }),
+                    });
+                }
             } else {
                 findings.push(Finding {
                     id: Uuid::new_v4().to_string(),
@@ -148,6 +203,43 @@ impl AuditCheck for StartupAudit {
     }
 }
 
+const SYSTEM_ACCESSIBILITY_PREFIXES: &[&str] = &[
+    "com.android.",
+    "com.google.android.",
+    "com.samsung.",
+    "com.miui.",
+    "com.xiaomi.",
+    "com.coloros.",
+    "com.oplus.",
+    "com.hihonor.",
+    "com.huawei.",
+];
+
+pub(crate) fn is_system_accessibility_service(component: &str) -> bool {
+    let pkg = component
+        .split('/')
+        .next()
+        .unwrap_or(component)
+        .trim()
+        .to_ascii_lowercase();
+    SYSTEM_ACCESSIBILITY_PREFIXES
+        .iter()
+        .any(|prefix| pkg.starts_with(prefix))
+}
+
+pub(crate) fn partition_accessibility_services(services: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut system = Vec::new();
+    let mut third_party = Vec::new();
+    for svc in services {
+        if is_system_accessibility_service(svc) {
+            system.push(svc.clone());
+        } else {
+            third_party.push(svc.clone());
+        }
+    }
+    (system, third_party)
+}
+
 pub(crate) fn parse_colon_component_list(raw: &str) -> Vec<String> {
     raw.split(':')
         .map(str::trim)
@@ -168,5 +260,27 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0], "com.example.a/.AccService");
         assert!(parse_colon_component_list("").is_empty());
+    }
+
+    #[test]
+    fn distinguishes_system_and_third_party_accessibility_services() {
+        let only_system = vec![
+            "com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService".to_string(),
+            "com.oplus.gesture/.GestureAccessibilityService".to_string(),
+            "com.hihonor.systemserver/.AccService".to_string(),
+            "com.samsung.accessibility/.UniversalSwitchService".to_string(),
+            "com.miui.accessibility/.VoiceAccess".to_string(),
+        ];
+        let (sys, tp) = partition_accessibility_services(&only_system);
+        assert_eq!(sys.len(), 5);
+        assert!(tp.is_empty());
+
+        let mixed = vec![
+            "com.coloros.accessibility/.ColorAcc".to_string(),
+            "com.example.autoclicker/.ClickService".to_string(),
+        ];
+        let (sys2, tp2) = partition_accessibility_services(&mixed);
+        assert_eq!(sys2, vec!["com.coloros.accessibility/.ColorAcc"]);
+        assert_eq!(tp2, vec!["com.example.autoclicker/.ClickService"]);
     }
 }

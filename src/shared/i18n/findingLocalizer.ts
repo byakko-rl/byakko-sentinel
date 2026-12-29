@@ -1487,14 +1487,27 @@ export function localizeFinding(
       };
 
     case "AND_ACCESSIBILITY_SERVICES_ENABLED": {
-      const count = numParam(p, "count");
+      const systemOnly = p.systemOnly === true;
+      if (systemOnly) {
+        const sysCount = numParam(p, "systemCount") || numParam(p, "count");
+        return {
+          title: `Активны только системные службы специальных возможностей (${sysCount})`,
+          description: `Включено системных/OEM-служб Accessibility: ${sysCount}. Сторонних приложений с доступом к специальным возможностям не обнаружено.`,
+          potentialImpact:
+            "Штатные системные службы производителя являются нормальной частью прошивки Android.",
+          recommendedAction:
+            "Действий не требуется, если вы пользуетесь стандартными функциями устройства.",
+        };
+      }
+      const tpCount = numParam(p, "thirdPartyCount");
+      const count = tpCount > 0 ? tpCount : numParam(p, "count");
       return {
-        title: `Активны службы специальных возможностей (${count})`,
-        description: `Включено служб Accessibility: ${count}. Они имеют право читать содержимое экрана и имитировать нажатия.`,
+        title: `Активны сторонние службы специальных возможностей (${count})`,
+        description: `Включено сторонних служб Accessibility: ${count}. Они имеют право читать содержимое экрана и имитировать нажатия.`,
         potentialImpact:
-          "Вредоносные приложения часто используют службы специальных возможностей для кражи паролей, 2FA и скрытого управления устройством.",
+          "Вредоносные или избыточно привилегированные сторонние приложения часто используют Accessibility для кражи паролей, 2FA и скрытого управления устройством.",
         recommendedAction:
-          "Откройте «Настройки -> Специальные возможности» и отключите незнакомые или неиспользуемые службы.",
+          "Откройте «Настройки -> Специальные возможности» и отключите сторонние службы, которые вам не знакомы или не нужны.",
       };
     }
 
@@ -1682,6 +1695,17 @@ export function localizeFinding(
           "Сохранённые токены, аккаунты и личные данные можно прочитать напрямую из флеш-памяти.",
         recommendedAction:
           "Включите шифрование устройства в «Настройки -> Безопасность» и не храните критичные аккаунты на незашифрованных ТВ-приставках.",
+      };
+
+    case "AND_PLAY_PROTECT_NO_GMS":
+      return {
+        title: "Google Play Защита недоступна (нет Google Play Services)",
+        description:
+          "На устройстве не установлен пакет `com.google.android.gms`, поэтому статус Google Play Protect не может быть проверен.",
+        potentialImpact:
+          "Проверка устанавливаемых приложений зависит от магазина производителя прошивки или ручного контроля.",
+        recommendedAction:
+          "Устанавливайте приложения только из доверенных официальных магазинов или проверенных open-source источников (F-Droid, GitHub Releases с проверкой SHA-256).",
       };
 
     case "AND_PLAY_PROTECT_DISABLED":

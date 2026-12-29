@@ -2,7 +2,7 @@
 
 > **Единый центр управления** для всех профильных агентов (Linux, Windows, Android / Android TV).  
 > **Владелец доски**: Основной мозг (`byakko-main`). Профильные мозги **не редактируют** этот файл — отчитываются в своих профильных отчётах.  
-> **Обновлено**: 2026-12-29 (Релиз **`v0.5.3`** — адаптивные шрифты + `uiScale`, фикс Windows UAC, самопроверки на Обзоре Android, единые диагностические логи)
+> **Обновлено**: 2026-12-29 (Релиз **`v0.5.4`** — OEM-устойчивость Android + Android 16/realme хотфикс + публичная витрина README EN/RU)
 
 ---
 
@@ -46,7 +46,46 @@
 
 ---
 
-## 5. НАРЯД #4 — Подключение диагностических логов на всех 3 ОС (для релиза `v0.5.3`)
+## 5. НАРЯД #5 — Параллельный спринт: OEM-устойчивость Android (`v0.5.4`) + Витрина GitHub
+
+### Мозг Android (`byakko-android`) — НАРЯД #5: Закрыть 3 OEM-ловушки на Android / Android TV
+**Разрешённые файлы (строго без пересечений)**:
+- `src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt`
+- `src-tauri/src/platform/android/mod.rs`
+- `src-tauri/src/platform/android/security_config.rs`
+- `src-tauri/src/platform/android/applications.rs`
+- `src-tauri/src/platform/android/startup.rs`
+- `src/shared/i18n/findingLocalizer.ts` *(только кейсы `AND_*`)*
+- `docs/ANDROID_AUDIT_REPORT.txt`
+*(НЕ трогать `README.md`, `README.ru.md`, `en.json`/`ru.json`, `docs/SYNC_BOARD.md`, не делать `git commit`!)*
+
+**Что сделать**:
+- [ ] **1. Шифрование (`security_config.rs`)**: если `ro.crypto.state == "encrypted"`, не выдавать ложный `AND_ENCRYPTION_DISABLED` (`High / Fail`) при `DevicePolicyManager` `UNSUPPORTED`/`INACTIVE` (частый кейс на Android TV и части OEM). Указывать оба источника в `technical_evidence`.
+- [ ] **2. Play Protect без GMS (`AndroidAuditBridge.kt` + `applications.rs`)**: собирать `hasGms: Boolean` (наличие пакета `com.google.android.gms`) в `android_telemetry.json`. Если `hasGms == false`, не выставлять ложный `AND_PLAY_PROTECT_DISABLED` (`High / Fail`), а честно фиксировать `Informational / Inconclusive` (устройство без Google Play Services).
+- [ ] **3. Системные vs сторонние Accessibility-службы (`startup.rs`)**: в `AND_ACCESSIBILITY_SERVICES_ENABLED` отличать штатные системные пакеты (`com.android.*`, `com.google.android.*`, `com.samsung.*`, `com.miui.*`, `com.xiaomi.*`, `com.coloros.*`, `com.oplus.*`, `com.hihonor.*`, `com.huawei.*`) от сторонних. Если включены только системные службы — понижать уровень до `Informational / Pass` (с явным списком в `technical_evidence`), чтобы не пугать пользователя; если есть сторонние — оставлять `Medium / Warn` с акцентом на сторонние пакеты.
+- [ ] Покрыть все 3 фикса unit-тестами, прогнать `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo check --target aarch64-linux-android --lib`, `:app:compileUniversalReleaseKotlin`, `npx tsc --noEmit && npm run build`, обновить `docs/ANDROID_AUDIT_REPORT.txt`.
+
+---
+
+### Мозг маркетинга (`byakko-marketing`) — НАРЯД #5: Публичная витрина GitHub (`README.md` + `README.ru.md`)
+**Разрешённые файлы (строго без пересечений)**:
+- `README.md`
+- `README.ru.md`
+- `docs/MARKETING_PLAN.md` *(локальный, в `.gitignore`)*
+*(НЕ трогать `src/`, `src-tauri/`, `docs/SYNC_BOARD.md`, не делать `git commit`!)*
+
+**Что сделать**:
+- [ ] Оформить чистую, убедительную публичную витрину **`README.md`** (EN) и **`README.ru.md`** (RU) для открытого репозитория `https://github.com/byakko-rl/byakko-sentinel`:
+  - В шапке: логотип Арктической Лисы (`src-tauri/icons/icon.png`, `width="120"`), переключение языка `English | Русский`, лаконичные бейджи (`GPLv3`, `Latest Release`, `Linux / Windows / Android & TV`, `Local-First`, `Read-Only`).
+  - Понятное описание ценности за 10 секунд + таблица платформ и возможностей (8 read-only модулей, `pkexec` / Windows UAC, Android TV D-pad, автономные RU/EN HTML/JSON отчёты, диагностические логи).
+  - Секция **Download / Скачать** со ссылками на `https://github.com/byakko-rl/byakko-sentinel/releases/latest` (`.deb`, `.exe`, `.apk`) и командой проверки `SHA-256`.
+  - Сохранить блок **License & Brand Notice** (GNU GPLv3 на код + права на имя Byakko Sentinel и арт Арктической Лисы) и ссылки на `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md`.
+  - НЕ выдумывать фейковые адреса криптокошельков/Boosty (пока достаточно аккуратной строки про GitHub Stars / Issues).
+- [ ] Обновить актуальный статус в `docs/MARKETING_PLAN.md` (актуальный релиз — `v0.5.3`, репо уже Public под GPLv3).
+
+---
+
+## 6. Предыдущий этап — НАРЯД #4 (ЗАВЕРШЁН в `v0.5.3`)
 
 ### Мозг Linux (`byakko-linux`) — НАРЯД #4: Фронтенд-перехват ошибок + блок логов в Настройках + Linux-логирование
 **Разрешённые файлы (строго без пересечений)**:
@@ -109,3 +148,5 @@
 - **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #3** (`29dd875` локально: `72/72` тестов, `288/288` ключей, `0` Clippy). Создан единый контракт `src-tauri/src/diagnostics/mod.rs` + 4 IPC-команды + ключи `diagnostics.*`. Выписан **НАРЯД #4** со строгим разделением файлов для всех 3 платформ.
 - **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #4** (все 3 мозга без конфликтов: `tsc`, `vite build`, i18n `297/297`, `cargo test` `74/74`, `clippy -D warnings`, `0 unsafe`). Версия поднята до **`v0.5.3`** (`versionCode 5003`), запущен авто-релиз CI для всех 3 ОС.
 - **2026-12-29 (`byakko-main`)**: Зарегистрирован новый член команды — **Мозг маркетинга** (`byakko-marketing`, `801f511c-4c2a-47ec-9563-6a6913c86a3f`, отчёт `docs/MARKETING_PLAN.md`). План проверен и согласован (GPLv3 + защита бренда, витрина + органика, ноль телеметрии).
+- **2026-12-29 (`byakko-main`)**: Репозиторий `byakko-rl/byakko-sentinel` открыт в **Public** под **GNU GPLv3** (`ef71042`, `docs/MARKETING_PLAN.md` в `.gitignore`, хотфикс Android 16 / realme в `main`). Выписан **НАРЯД #5** (параллельно: OEM-устойчивость Android + витрина `README.md` / `README.ru.md`).
+- **2026-12-29 (`byakko-main`)**: Принят **НАРЯД #5** (`80/80` Rust unit-тестов, `0` Clippy, `tsc`/`vite build` PASS, `0 unsafe`, уточнены имена файлов артефактов в `README.md` и `README.ru.md`). Версия поднята до **`v0.5.4`** (`versionCode 5004`), запущен авто-релиз CI.

@@ -565,4 +565,68 @@ Android (Rust aarch64 + Kotlin Gradle).
 - Android Rust check (`cargo check --target aarch64-linux-android --lib`): PASS (0 ошибок)
 - Android Kotlin compile (`:app:compileUniversalReleaseKotlin`):           PASS (BUILD SUCCESSFUL)
 - TypeScript + Vite (`npx tsc --noEmit && npm run build`):                 PASS (0 ошибок, 1615 модулей)
+
+================================================================================
+14. НАРЯД #5 — OEM-УСТОЙЧИВОСТЬ ANDROID / ANDROID TV (ПОДГОТОВКА v0.5.4)
+================================================================================
+Дата: 2026-12-29
+Задача: закрыть 3 OEM-ловушки на Android и Android TV, покрыть unit-тестами,
+прогнать сквозные проверки и сдать отчёт для главного мозга.
+
+Изменённые файлы (строго по списку разрешённых файлов НАРЯДА #5):
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt
+  - src-tauri/src/platform/android/mod.rs
+  - src-tauri/src/platform/android/security_config.rs
+  - src-tauri/src/platform/android/applications.rs
+  - src-tauri/src/platform/android/startup.rs
+  - src/shared/i18n/findingLocalizer.ts (только кейсы `AND_*`)
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (`README.md`, `README.ru.md`, `en.json`, `ru.json`, `docs/SYNC_BOARD.md` не
+  изменялись, `git commit` не выполнялся.)
+
+Что реализовано:
+1. Шифрование хранилища (`security_config.rs`):
+   - Выделена функция `evaluate_storage_encryption(ro_crypto_state, dpm_status)`.
+   - Если `ro.crypto.state == "encrypted"`, выставляется `AND_ENCRYPTION_ENABLED`
+     (`Informational / Pass`), даже если `DevicePolicyManager` возвращает
+     `unsupported` или `unencrypted` (частый кейс на Android TV и ряде OEM).
+   - В `technical_evidence` (и `params`) всегда указываются оба источника:
+     `ro.crypto.state`, `ro.crypto.type` и `dpm.storageEncryptionStatus`.
+   - Unit-тест: `prioritizes_ro_crypto_state_encrypted_over_dpm_unsupported_or_inactive`.
+
+2. Play Protect без Google Play Services (`AndroidAuditBridge.kt` + `mod.rs` +
+   `applications.rs` + `findingLocalizer.ts`):
+   - В `AndroidAuditBridge.kt` добавлена проверка наличия `com.google.android.gms`
+     через `PackageManager.getPackageInfo(...)` (API 33+ `PackageInfoFlags`,
+     API <33 fallback) с записью поля `hasGms: Boolean` в `android_telemetry.json`.
+   - В `AndroidNativeTelemetry` (`mod.rs`) добавлено поле `has_gms: Option<bool>`.
+   - В `applications.rs` выделена функция `evaluate_play_protect(verifier_val, has_gms)`.
+     При `has_gms == Some(false)` вместо ложного `AND_PLAY_PROTECT_DISABLED`
+     (`High / Fail`) выставляется `AND_PLAY_PROTECT_NO_GMS`
+     (`Informational / Inconclusive`) с честным `technical_evidence` (`hasGms=false`).
+   - В `findingLocalizer.ts` добавлена русская локализация для `AND_PLAY_PROTECT_NO_GMS`.
+   - Unit-тест: `treats_missing_gms_as_inconclusive_instead_of_play_protect_disabled`.
+
+3. Системные vs сторонние Accessibility-службы (`startup.rs` + `findingLocalizer.ts`):
+   - Добавлены функции `is_system_accessibility_service` и
+     `partition_accessibility_services` с префиксами штатных системных/OEM
+     пакетов (`com.android.`, `com.google.android.`, `com.samsung.`, `com.miui.`,
+     `com.xiaomi.`, `com.coloros.`, `com.oplus.`, `com.hihonor.`, `com.huawei.`).
+   - Если активны только системные службы — `AND_ACCESSIBILITY_SERVICES_ENABLED`
+     понижается до `Informational / Pass` (`systemOnly: true`, явный список
+     `system_only (N): ...` в `technical_evidence`).
+   - Если присутствуют сторонние службы — сохраняется `Medium / Warn` с акцентом
+     на сторонние пакеты (`third_party (N): ...`) в описании, `params` и
+     `technical_evidence`.
+   - В `findingLocalizer.ts` обновлена локализация `AND_ACCESSIBILITY_SERVICES_ENABLED`
+     для обоих сценариев (с обратной совместимостью со старыми отчётами).
+   - Unit-тест: `distinguishes_system_and_third_party_accessibility_services`.
+
+Результаты проверок (НАРЯД #5):
+- Rust tests (`cargo test`):                                               PASS (80 / 80 unit + 1 / 1 integration)
+- Rust Clippy (`--all-targets -- -D warnings`):                            PASS (0 предупреждений)
+- Android Rust check (`cargo check --target aarch64-linux-android --lib`): PASS (0 ошибок)
+- Android Kotlin compile (`:app:compileUniversalReleaseKotlin`):           PASS (BUILD SUCCESSFUL)
+- TypeScript + Vite (`npx tsc --noEmit && npm run build`):                 PASS (0 ошибок, 1615 модулей)
+- i18n parity (`en.json` vs `ru.json`):                                    PASS (297 / 297 ключей, 0 расхождений)
 ================================================================================

@@ -244,11 +244,30 @@ object AndroidAuditBridge {
             logEvent(context, "WARN", "DevicePolicyManager telemetry failed: ${describeError(t)}")
         }
 
-        // 6. Play Protect / Package Verifier & Unknown Sources
+        // 6. Play Protect / Package Verifier, GMS presence & Unknown Sources
         root.put("packageVerifierEnabled", safeGlobalInt(cr, "package_verifier_enable"))
         root.put("adbVerifyEnabled", safeGlobalInt(cr, "verifier_verify_adb_installs"))
         @Suppress("DEPRECATION")
         root.put("unknownSourcesLegacy", safeSecureInt(cr, Settings.Secure.INSTALL_NON_MARKET_APPS))
+
+        val hasGms: Boolean? = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    "com.google.android.gms",
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo("com.google.android.gms", 0)
+            }
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "GMS package check failed: ${describeError(t)}")
+            null
+        }
+        if (hasGms != null) root.put("hasGms", hasGms)
 
         // 7. Visible user-installed apps via PackageManager
         try {
