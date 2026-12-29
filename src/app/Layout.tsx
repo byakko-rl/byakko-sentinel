@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/shared/i18n";
 import type { NavigationSection } from "@/shared/types";
+import byakkoLogo from "@/assets/byakko-logo.png";
 
 interface LayoutProps {
   activeSection: NavigationSection;
@@ -84,9 +85,12 @@ export function Layout({
           </div>
 
           <div className="flex items-center gap-2 pl-3 md:pl-4 min-w-0">
-            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-[4px] border-[1.5px] border-[var(--byakko-accent)] text-[11px] font-bold text-[var(--byakko-accent)]">
-              B
-            </span>
+            <img
+              src={byakkoLogo}
+              alt=""
+              aria-hidden="true"
+              className="h-6 w-6 shrink-0 object-contain select-none"
+            />
             <span className="text-[13.5px] font-semibold tracking-[-0.01em] whitespace-nowrap">
               {t("brand.name")}
             </span>

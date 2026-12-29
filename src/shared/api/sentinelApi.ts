@@ -58,7 +58,29 @@ export interface ByakkoAndroidBridgeApi {
   ) => string;
   shareReport?: (fileName: string, mimeType: string, content: string) => string;
   openSystemSettings?: (section: string) => boolean;
+  startUpdateCheck?: (currentVersion: string, callbackId: string) => void;
+  openExternalUrl?: (url: string) => boolean;
 }
+
+export type AndroidUpdateCheckResult =
+  | {
+      status: "available";
+      version: string;
+      notes: string;
+      downloadUrl: string;
+    }
+  | {
+      status: "up_to_date";
+      version: string;
+    }
+  | {
+      status: "error";
+      error: string;
+    };
+
+type AndroidCallbackRegistry = Record<string, (payloadJson: string) => void>;
+
+let androidUpdateCallbackSeq = 0;
 
 export function getAndroidBridge(): ByakkoAndroidBridgeApi | null {
   if (typeof window === "undefined") return null;
@@ -80,6 +102,116 @@ export function openAndroidSystemSettings(section: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function openAndroidExternalUrl(url: string): boolean {
+  try {
+    return Boolean(getAndroidBridge()?.openExternalUrl?.(url));
+  } catch {
+    return false;
+  }
+}
+
+export function checkForAndroidUpdate(
+  currentVersion: string,
+): Promise<AndroidUpdateCheckResult> {
+  if (typeof window === "undefined") {
+    return Promise.resolve({
+      status: "error",
+      error: "Window context is unavailable",
+    });
+  }
+  const bridge = getAndroidBridge();
+  if (!bridge?.startUpdateCheck) {
+    return Promise.resolve({
+      status: "error",
+      error: "Android update bridge is not available",
+    });
+  }
+
+  return new Promise<AndroidUpdateCheckResult>((resolve) => {
+    const win = window as unknown as {
+      __byakkoAndroidCallbacks?: AndroidCallbackRegistry;
+    };
+    if (!win.__byakkoAndroidCallbacks) {
+      win.__byakkoAndroidCallbacks = {};
+    }
+    const registry = win.__byakkoAndroidCallbacks;
+    androidUpdateCallbackSeq += 1;
+    const callbackId = `upd_${Date.now()}_${androidUpdateCallbackSeq}`;
+    let settled = false;
+
+    const cleanup = () => {
+      delete registry[callbackId];
+      window.clearTimeout(timerId);
+    };
+
+    const finish = (result: AndroidUpdateCheckResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const timerId = window.setTimeout(() => {
+      finish({
+        status: "error",
+        error: "Update check timed out (12s)",
+      });
+    }, 12_000);
+
+    registry[callbackId] = (payloadJson: string) => {
+      try {
+        const parsed = JSON.parse(payloadJson) as Partial<
+          Record<"status" | "version" | "notes" | "downloadUrl" | "error", unknown>
+        >;
+        if (
+          parsed.status === "available" &&
+          typeof parsed.version === "string" &&
+          typeof parsed.downloadUrl === "string"
+        ) {
+          finish({
+            status: "available",
+            version: parsed.version,
+            notes: typeof parsed.notes === "string" ? parsed.notes : "",
+            downloadUrl: parsed.downloadUrl,
+          });
+          return;
+        }
+        if (
+          parsed.status === "up_to_date" &&
+          typeof parsed.version === "string"
+        ) {
+          finish({
+            status: "up_to_date",
+            version: parsed.version,
+          });
+          return;
+        }
+        finish({
+          status: "error",
+          error:
+            typeof parsed.error === "string" && parsed.error.trim().length > 0
+              ? parsed.error
+              : "Unexpected update response",
+        });
+      } catch (err) {
+        finish({
+          status: "error",
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+
+    try {
+      bridge.startUpdateCheck?.(currentVersion, callbackId);
+    } catch (err) {
+      finish({
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
 }
 
 export async function renderAuditReport(

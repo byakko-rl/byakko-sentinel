@@ -279,6 +279,8 @@
     "updateAvailable": "Update v{version} is available",
     "installAndRestart": "Install & Restart",
     "installingUpdate": "Downloading & installing...",
+    "downloadApkOnGithub": "Download APK (GitHub Releases)",
+    "openBrowserFallback": "No browser was found on this device. Open this release link on another device:",
     "updateUnavailableHint": "No published update manifest was found yet (repository may be private or no GitHub Release with latest.json has been published).",
     "privacyTitle": "Privacy & Safety Guarantees",
     "privacyItem1": "No cloud services, telemetry, or external API calls.",

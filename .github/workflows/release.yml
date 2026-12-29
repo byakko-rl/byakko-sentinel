@@ -63,6 +63,27 @@ jobs:
           cargo test --manifest-path src-tauri/Cargo.toml
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+      - name: Extract release notes from CHANGELOG.md
+        id: release_notes
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NOTES=$(node -e '
+            const fs = require("fs");
+            const ver = process.argv[1];
+            const text = fs.readFileSync("CHANGELOG.md", "utf8");
+            const esc = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const re = new RegExp(`^## \\[${esc}\\][^\\n]*\\n([\\s\\S]*?)(?=\\n## \\[|(?![\\s\\S]))`, "m");
+            const m = text.match(re);
+            const body = m ? m[1].trim() : `Byakko Sentinel v${ver}`;
+            process.stdout.write(body);
+          ' "$VERSION")
+          {
+            echo "body<<BYAKKO_NOTES_EOF"
+            printf '%s\n' "$NOTES"
+            echo "BYAKKO_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build signed release & upload to GitHub Releases
         uses: tauri-apps/tauri-action@v0
         env:
@@ -72,7 +93,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Byakko Sentinel v__VERSION__"
-          releaseBody: "Local-first cybersecurity auditing application for Ubuntu Linux, Windows 10/11, and Android (Smartphones & Android TV)."
+          releaseBody: ${{ steps.release_notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

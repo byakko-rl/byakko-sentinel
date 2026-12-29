@@ -2,6 +2,53 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.5.4] - 2026-12-29
+
+### Android OEM Hardening, Shield Branding & Android Update Checker
+- **Android 16 & OEM Hardening**:
+  - Fixed `dataDir` vs `filesDir` telemetry path mismatch on Android 16 (realme RMX3930 and newer OEM builds) with automatic fallback in Rust.
+  - Fixed false Critical `AND_ADB_NETWORK_EXPOSED` on OEM devices with inactive `persist.adb.tcp.port` by cross-checking `init.svc.adbd`.
+  - Fixed false `AND_ENCRYPTION_DISABLED` on Android TV and OEM devices by prioritizing `ro.crypto.state=encrypted`.
+  - Added `hasGms` detection so devices without Google Play Services do not get a false Play Protect failure.
+  - Separated built-in system/OEM Accessibility services from third-party Accessibility apps.
+- **Android Update Checks**: Added opt-in GitHub Releases update checking (`latest.json`) and safe browser handoff in Settings for Android & Android TV.
+- **Brand Icon & Header Polish**: Replaced the dark square icon frame with a transparent Arctic Fox Shield cutout across Linux, Windows, and Android, and replaced the `B` badge in the app header with the Arctic Fox Shield emblem.
+- **Public Open-Source Release**: Published under GNU GPLv3 with polished EN/RU `README` documentation.
+
+## [0.5.3] - 2026-12-28
+
+### Adaptive UI Scaling, Windows UAC Fix & Local Diagnostics Logs
+- **Adaptive Typography & UI Scale**: Replaced fixed `13px` root font sizing with responsive scaling for 1080p/1440p/4K displays plus a persistent `uiScale` (`Compact` / `Standard` / `Comfortable` / `Large`) selector in Settings.
+- **Windows UAC Deep Audit Fix**: Fixed elevated audit launch when installation paths contain spaces (`Byakko Sentinel`) and surfaced elevation errors clearly in the modal.
+- **Android Live Self-Checks**: Selecting a manual self-check answer now updates Dashboard badges, the `2×4` module matrix, and issue counters immediately without altering `technical_evidence`.
+- **Local Diagnostics Logs**: Added a local-only `diagnostics.log` ring buffer (512 KiB, `0600` on Unix) with export/share/clear controls in Settings and quick export in Reports.
+
+## [0.5.2] - 2026-12-28
+
+### Unified Arctic Fox Brand Icon & Signed Releases
+- Introduced the unified **Arctic Fox in Shield** emblem in the Arctic Neutral palette across Ubuntu Linux, Windows 10/11, Android adaptive icons, and Android TV banner.
+- Fixed Windows BitLocker edge case when protection is paused (`ProtectionStatus=0` with `VolumeStatus=1`).
+- Added automated CI signing for universal Android `.apk` builds alongside signed Linux `.deb` and Windows `.exe` packages.
+
+## [0.5.1] - 2026-12-27
+
+### Android & Android TV Support + Windows Engine Fixes
+- Added native Android & Android TV support (arm64, armv7, x86_64, x86) with hybrid Rust + Kotlin read-only telemetry bridge, D-pad navigation, and manual self-check checklists.
+- Fixed Windows third-party antivirus detection via `SecurityCenter2`, locale-independent BitLocker checks via `Get-BitLockerVolume`, and `%LOCALAPPDATA%` UAC probe path safety.
+- Hardened Linux auto-export path permissions (`0700`/`0600`) and updater error reporting.
+
+## [0.5.0] - 2026-12-26
+
+### Cross-Platform Windows 10/11 Engine
+- Added full read-only Windows 10/11 security auditing across all 8 modules (Windows Defender & third-party AV, Firewall profiles, Windows Update, OpenSSH/RDP exposure, Startup items, User privileges, BitLocker/Secure Boot/UAC, and Installed applications).
+- Added on-demand Windows UAC elevated deep audit probe (`--privileged-probe`) and NSIS `.exe` installer packaging.
+
+## [0.4.0] - 2026-12-25
+
+### Localized Reports & Core Polish
+- Added full Russian and English offline HTML and JSON report rendering with XSS escaping and strict CSP.
+- Expanded module diagnostics, rule localization coverage, and SQLite audit history stability.
+
 ## [0.3.0] - 2026-12-23
 
 ### Applications & Packages Hygiene + Interactive Priority Findings

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Check,
   Download,
+  ExternalLink,
   FileText,
   FolderOpen,
   KeyRound,
@@ -12,11 +13,14 @@ import {
 } from "lucide-react";
 import type { Update } from "@tauri-apps/plugin-updater";
 import {
+  appendClientLog,
+  checkForAndroidUpdate,
   checkForAppUpdate,
   clearDiagnosticsLog,
   exportDiagnosticsLog,
   getAndroidBridge,
   getDiagnosticsLog,
+  openAndroidExternalUrl,
   openStorageDirectory,
   pickDiagnosticsLogSavePath,
   relaunchApp,
@@ -48,6 +52,12 @@ type UpdateCheckState =
   | { kind: "checking" }
   | { kind: "up_to_date" }
   | { kind: "available"; update: Update }
+  | {
+      kind: "android_available";
+      version: string;
+      notes: string;
+      downloadUrl: string;
+    }
   | { kind: "installing"; progressText: string }
   | { kind: "unavailable"; detail: string };
 
@@ -105,6 +115,9 @@ export function SettingsPage({
   const [updateState, setUpdateState] = useState<UpdateCheckState>({
     kind: "idle",
   });
+  const [browserFallbackUrl, setBrowserFallbackUrl] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     setDraft(preferences);
@@ -280,7 +293,30 @@ export function SettingsPage({
   async function handleCheckUpdates() {
     if (!canUseDesktopRuntime) return;
     setUpdateState({ kind: "checking" });
+    setBrowserFallbackUrl(null);
     try {
+      if (isAndroid) {
+        const res = await checkForAndroidUpdate(appVersion);
+        if (res.status === "available") {
+          setUpdateState({
+            kind: "android_available",
+            version: res.version,
+            notes: res.notes,
+            downloadUrl: res.downloadUrl,
+          });
+        } else if (res.status === "up_to_date") {
+          setUpdateState({ kind: "up_to_date" });
+        } else {
+          void appendClientLog(
+            "WARN",
+            "updates",
+            `Android update check failed: ${res.error}`,
+          );
+          setUpdateState({ kind: "unavailable", detail: res.error });
+        }
+        return;
+      }
+
       const update = await checkForAppUpdate();
       if (update) {
         setUpdateState({ kind: "available", update });
@@ -289,7 +325,27 @@ export function SettingsPage({
       }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
+      if (isAndroid) {
+        void appendClientLog(
+          "ERROR",
+          "updates",
+          `Android update check threw: ${detail}`,
+        );
+      }
       setUpdateState({ kind: "unavailable", detail });
+    }
+  }
+
+  function handleOpenAndroidDownload(downloadUrl: string) {
+    setBrowserFallbackUrl(null);
+    const opened = openAndroidExternalUrl(downloadUrl);
+    if (!opened) {
+      setBrowserFallbackUrl(downloadUrl);
+      void appendClientLog(
+        "WARN",
+        "updates",
+        `No browser available to open release URL: ${downloadUrl}`,
+      );
     }
   }
 
@@ -657,22 +713,7 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* 4. Updates & Privileges (Desktop only; compact version info on Android) */}
-          {isAndroid ? (
-            <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
-              <div>
-                <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
-                  {t("settings.currentVersionLabel")}
-                </h2>
-              </div>
-              <div className="text-xs leading-relaxed text-[var(--byakko-text-secondary)]">
-                <span className="font-mono font-semibold text-[var(--byakko-text-primary)]">
-                  Byakko Sentinel v{appVersion}
-                </span>{" "}
-                · Android (Smartphones &amp; Android TV)
-              </div>
-            </section>
-          ) : (
+          {/* 4. Updates & Privileges (Updates on all platforms; Elevated Audit on Desktop only) */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
               <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
@@ -775,6 +816,46 @@ export function SettingsPage({
                 </div>
               )}
 
+              {updateState.kind === "android_available" && (
+                <div className="rounded-[5px] border border-[var(--byakko-info-border)] bg-[var(--byakko-info-soft)] px-3.5 py-2.5 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--byakko-info)]">
+                        {t("settings.updateAvailable").replace(
+                          "{version}",
+                          updateState.version,
+                        )}
+                      </div>
+                      {updateState.notes && (
+                        <p className="mt-1 text-[var(--byakko-text-secondary)] whitespace-pre-wrap">
+                          {updateState.notes}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenAndroidDownload(updateState.downloadUrl)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] cursor-pointer shrink-0"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>{t("settings.downloadApkOnGithub")}</span>
+                    </button>
+                  </div>
+                  {browserFallbackUrl && (
+                    <div className="rounded-[4px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] px-2.5 py-2 space-y-1">
+                      <div className="text-[var(--byakko-warning)]">
+                        {t("settings.openBrowserFallback")}
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--byakko-text-primary)] break-all select-all">
+                        {browserFallbackUrl}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {updateState.kind === "installing" && (
                 <div className="rounded-[5px] border border-[var(--byakko-info-border)] bg-[var(--byakko-info-soft)] px-3 py-2 text-xs text-[var(--byakko-info)] flex items-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -793,42 +874,43 @@ export function SettingsPage({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--byakko-border)] pt-4">
-                <div>
-                  <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
-                    {t(
-                      isWindows
-                        ? "settings.winRootAccessTitle"
-                        : "settings.rootAccessTitle",
-                    )}
+              {!isAndroid && (
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--byakko-border)] pt-4">
+                  <div>
+                    <div className="text-[13px] font-medium text-[var(--byakko-text-primary)]">
+                      {t(
+                        isWindows
+                          ? "settings.winRootAccessTitle"
+                          : "settings.rootAccessTitle",
+                      )}
+                    </div>
+                    <div className="mt-0.5 max-w-md text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                      {t(
+                        isWindows
+                          ? "settings.winRootAccessDescription"
+                          : "settings.rootAccessDescription",
+                      )}
+                    </div>
                   </div>
-                  <div className="mt-0.5 max-w-md text-xs leading-relaxed text-[var(--byakko-text-muted)]">
-                    {t(
-                      isWindows
-                        ? "settings.winRootAccessDescription"
-                        : "settings.rootAccessDescription",
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={!canUseDesktopRuntime}
+                    onClick={onOpenElevatedAudit}
+                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                    <span>
+                      {t(
+                        isWindows
+                          ? "settings.winRootAccessAction"
+                          : "settings.rootAccessAction",
+                      )}
+                    </span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={!canUseDesktopRuntime}
-                  onClick={onOpenElevatedAudit}
-                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer shrink-0"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
-                  <span>
-                    {t(
-                      isWindows
-                        ? "settings.winRootAccessAction"
-                        : "settings.rootAccessAction",
-                    )}
-                  </span>
-                </button>
-              </div>
+              )}
             </div>
           </section>
-          )}
 
           {/* 5. Diagnostic Logs */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">

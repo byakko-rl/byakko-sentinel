@@ -279,6 +279,8 @@
     "updateAvailable": "Доступно обновление v{version}",
     "installAndRestart": "Установить и перезапустить",
     "installingUpdate": "Загрузка и установка...",
+    "downloadApkOnGithub": "Скачать APK (GitHub Releases)",
+    "openBrowserFallback": "На устройстве не найден браузер. Откройте эту ссылку на релиз на другом устройстве:",
     "updateUnavailableHint": "Манифест обновлений пока не найден (репозиторий приватный либо ещё не опубликован GitHub Release с файлом latest.json).",
     "privacyTitle": "Гарантии приватности и безопасности",
     "privacyItem1": "Никаких облачных сервисов, телеметрии и внешних API.",

@@ -630,3 +630,87 @@ Android (Rust aarch64 + Kotlin Gradle).
 - TypeScript + Vite (`npx tsc --noEmit && npm run build`):                 PASS (0 ошибок, 1615 модулей)
 - i18n parity (`en.json` vs `ru.json`):                                    PASS (297 / 297 ключей, 0 расхождений)
 ================================================================================
+
+================================================================================
+15. НАРЯД #6 — ПРОВЕРКА ОБНОВЛЕНИЙ НА ANDROID / ANDROID TV (ВАРИАНТ А)
+================================================================================
+Дата: 2026-12-29
+Задача: реализовать проверку обновлений на Android / Android TV через публичный
+манифест `latest.json` в Kotlin-мосте, включить секцию «Обновления» и тумблер
+автопроверки в Настройках и обеспечить безопасный переход на GitHub Releases
+без ослабления CSP и без добавления `REQUEST_INSTALL_PACKAGES`.
+
+Изменённые файлы (строго по списку разрешённых файлов НАРЯДА #6):
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/MainActivity.kt
+  - src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt
+  - src/shared/api/sentinelApi.ts
+  - src/App.tsx
+  - src/features/settings/SettingsPage.tsx
+  - src/shared/i18n/locales/en.json
+  - src/shared/i18n/locales/ru.json
+  - docs/ANDROID_AUDIT_REPORT.txt
+  (`tauri.conf.json` CSP, `AndroidManifest.xml`, `docs/SYNC_BOARD.md` не
+  изменялись; `git commit` не выполнялся.)
+
+Что реализовано:
+1. Асинхронная проверка обновлений и безопасный переход в браузер (Kotlin):
+   - `MainActivity.kt`: добавлен метод `dispatchJsCallback(callbackId, jsonPayload)`
+     для безопасной доставки результата из фонового потока в `activeWebView`
+     через `evaluateJavascript` на `runOnUiThread` с экранированием
+     `JSONObject.quote` (+ `\u2028`/`\u2029`) и проверкой `!isFinishing && !isDestroyed`.
+   - `AndroidAuditBridge.kt` (`ByakkoAndroidJsBridge`):
+     * `@JavascriptInterface fun startUpdateCheck(currentVersion, callbackId)`:
+       запускает фоновый поток `byakko-update-check` (не блокирует JS/UI),
+       выполняет HTTPS GET к
+       `https://github.com/byakko-rl/byakko-sentinel/releases/latest/download/latest.json`
+       через `HttpURLConnection` (connect/read таймауты по 8 сек, ручная
+       обработка редиректов 301/302/303/307/308 до 5 переходов со строгой
+       проверкой протокола HTTPS на каждом шаге, лимит ответа 256 КБ).
+       Парсит `version` и `notes`, сравнивает `remoteVersion` и `currentVersion`
+       как числовой SemVer (`major.minor.patch` с отбрасыванием ведущего `v`),
+       возвращает в JS callback JSON (`available` с `downloadUrl` на
+       `https://github.com/byakko-rl/byakko-sentinel/releases/tag/v...`,
+       `up_to_date` или `error` с логированием сбоев в `diagnostics.log`).
+     * `@JavascriptInterface fun openExternalUrl(url): Boolean`:
+       строго валидирует URL по белому списку
+       `https://github.com/byakko-rl/byakko-sentinel/` (`https` + `github.com`,
+       без пробелов и управляющих символов), открывает `Intent.ACTION_VIEW` с
+       `FLAG_ACTIVITY_NEW_TASK`, перехватывает `ActivityNotFoundException` (кейс
+       Android TV без браузера) и возвращает `false` без падения.
+
+2. Frontend API (`src/shared/api/sentinelApi.ts`):
+   - Расширен интерфейс `ByakkoAndroidBridgeApi` (`startUpdateCheck`, `openExternalUrl`).
+   - Добавлены тип `AndroidUpdateCheckResult`, функция
+     `checkForAndroidUpdate(currentVersion)` с таймаутом 12 сек и гарантированной
+     очисткой callback в `window.__byakkoAndroidCallbacks`, а также
+     `openAndroidExternalUrl(url)`.
+
+3. Автопроверка при старте (`src/App.tsx`):
+   - При включённом `prefs.autoCheckUpdates` на Android (`osFamily === "android"`)
+     выполняется фоновая проверка через `checkForAndroidUpdate(info.version)` и
+     при `status === "available"` показывается верхний баннер обновления
+     (`setAvailableUpdateVersion(res.version)`), аналогично десктопу.
+
+4. Секция «Обновления» в `SettingsPage.tsx` и i18n (`en.json`, `ru.json`):
+   - Убрано скрытие секции обновлений на Android: отображаются тумблер
+     `autoCheckUpdates`, текущая версия, источник
+     `GitHub Releases (byakko-rl/byakko-sentinel)` и кнопка проверки обновлений.
+   - На Android скрыт только десктопный блок повышенных привилегий
+     (`!isAndroid && (...)` для `rootAccessTitle` / `winRootAccessTitle`).
+   - В `handleCheckUpdates()` на Android вызывается `checkForAndroidUpdate(appVersion)`
+     с логированием ошибок в `appendClientLog`.
+   - При `status === "available"` отображаются версия, changelog (`notes`) и
+     кнопка «Скачать APK (GitHub Releases)» (`settings.downloadApkOnGithub`).
+     Если `openAndroidExternalUrl` вернул `false` (например, Android TV без
+     браузера), отображается подсказка (`settings.openBrowserFallback`) с
+     полной ссылкой на релиз.
+   - Добавлены ключи `settings.downloadApkOnGithub` и `settings.openBrowserFallback`
+     в `en.json` и `ru.json` (100% паритет).
+
+Результаты проверок (НАРЯД #6):
+- TypeScript + Vite (`npx tsc --noEmit && npm run build`):         PASS (0 ошибок, 1615 модулей)
+- i18n parity (`en.json` vs `ru.json`):                            PASS (299 / 299 ключей, 0 расхождений)
+- Android Kotlin compile (`:app:compileUniversalReleaseKotlin`):   PASS (BUILD SUCCESSFUL)
+- Rust unit tests (`cargo test --lib`):                            PASS (80 / 80 unit)
+- Rust Clippy (`cargo clippy --all-targets -- -D warnings`):       PASS (0 предупреждений)
+================================================================================

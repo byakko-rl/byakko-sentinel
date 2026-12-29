@@ -7,6 +7,7 @@ import { ReportsPage } from "@/features/reports/ReportsPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 import {
   appendClientLog,
+  checkForAndroidUpdate,
   checkForAppUpdate,
   getAppInfo,
   getLatestAudit,
@@ -315,14 +316,26 @@ export default function App() {
         `startup os=${info.systemInfo.osFamily} version=${info.version} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} uiScale=${mergedPrefs.uiScale}`,
       );
 
-      if (prefs.autoCheckUpdates && info.systemInfo.osFamily !== "android") {
-        void checkForAppUpdate()
-          .then((upd) => {
-            if (upd) setAvailableUpdateVersion(upd.version);
-          })
-          .catch(() => {
-            // Silent opt-in check
-          });
+      if (prefs.autoCheckUpdates) {
+        if (info.systemInfo.osFamily === "android") {
+          void checkForAndroidUpdate(info.version)
+            .then((res) => {
+              if (res.status === "available") {
+                setAvailableUpdateVersion(res.version);
+              }
+            })
+            .catch(() => {
+              // Silent opt-in check
+            });
+        } else {
+          void checkForAppUpdate()
+            .then((upd) => {
+              if (upd) setAvailableUpdateVersion(upd.version);
+            })
+            .catch(() => {
+              // Silent opt-in check
+            });
+        }
       }
     } catch (err) {
       const msg = formatError(err);

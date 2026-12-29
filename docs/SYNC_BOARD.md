@@ -2,7 +2,7 @@
 
 > **Единый центр управления** для всех профильных агентов (Linux, Windows, Android / Android TV).  
 > **Владелец доски**: Основной мозг (`byakko-main`). Профильные мозги **не редактируют** этот файл — отчитываются в своих профильных отчётах.  
-> **Обновлено**: 2026-12-29 (Релиз **`v0.5.4`** — OEM-устойчивость Android + Android 16/realme хотфикс + публичная витрина README EN/RU)
+> **Обновлено**: 2026-12-29 (НАРЯД #6 — Проверка обновлений на Android / Android TV по Варианту А)
 
 ---
 
@@ -10,7 +10,7 @@
 
 1. **Перед началом задачи** прочитай свою секцию ниже и блок «Глобальные инварианты».
 2. **Работай СТРОГО в своей зоне файлов**, указанной в наряде — это гарантирует параллельную работу без конфликтов.
-3. **Не выполняй `git commit` / `git push` / `git reset` / `git checkout -- .`** — итоговый коммит, бамп версии до `v0.5.3` и публикацию релиза делает Основной мозг (`byakko-main`) после сквозной приёмки.
+3. **Не выполняй `git commit` / `git push` / `git reset` / `git checkout -- .`** — итоговый коммит, бамп версии и публикацию релиза делает Основной мозг (`byakko-main`) после сквозной приёмки.
 4. **После завершения работы** прогони проверки (`npx tsc --noEmit && npm run build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, паритет `en.json` / `ru.json`) и обнови свой профильный отчёт.
 
 ---
@@ -46,7 +46,47 @@
 
 ---
 
-## 5. НАРЯД #5 — Параллельный спринт: OEM-устойчивость Android (`v0.5.4`) + Витрина GitHub
+## 5. НАРЯД #6 — Проверка обновлений на Android / Android TV (Вариант А)
+
+### Мозг Android (`byakko-android`) — НАРЯД #6: Проверка обновлений через `latest.json` + открытие GitHub Releases
+**Разрешённые файлы**:
+- `src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/MainActivity.kt`
+- `src-tauri/gen/android/app/src/main/java/com/byakko/sentinel/AndroidAuditBridge.kt`
+- `src/shared/api/sentinelApi.ts`
+- `src/App.tsx`
+- `src/features/settings/SettingsPage.tsx`
+- `src/shared/i18n/locales/en.json`
+- `src/shared/i18n/locales/ru.json`
+- `docs/ANDROID_AUDIT_REPORT.txt`
+*(НЕ трогать `tauri.conf.json` CSP, `AndroidManifest.xml` — НЕ добавлять `REQUEST_INSTALL_PACKAGES`, НЕ трогать `docs/SYNC_BOARD.md`, НЕ делать `git commit`!)*
+
+**Что сделать**:
+- [ ] **1. Асинхронная проверка обновлений и безопасный переход в браузер в Kotlin (`MainActivity.kt` + `AndroidAuditBridge.kt`)**:
+  - В `MainActivity.kt` добавить хелпер для доставки результата из фонового потока в WebView (`evaluateJavascript` на `runOnUiThread` с корректным экранированием).
+  - В `ByakkoAndroidJsBridge` добавить:
+    - `@JavascriptInterface fun startUpdateCheck(currentVersion: String, callbackId: String)`: запускает фоновый `Thread` (НЕ блокировать JS/UI поток!), делает HTTPS GET на `https://github.com/byakko-rl/byakko-sentinel/releases/latest/download/latest.json` через `HttpURLConnection` (таймауты connect/read по 8 сек, поддержка 302 редиректов, строго HTTPS). Парсит `version` и `notes` из JSON, сравнивает `remoteVersion` и `currentVersion` как числовой SemVer (`major.minor.patch`, с отбрасыванием ведущего `v`). Возвращает в callback JSON:
+      - `{"status":"available","version":"...","notes":"...","downloadUrl":"https://github.com/byakko-rl/byakko-sentinel/releases/tag/v..."}`
+      - или `{"status":"up_to_date","version":"..."}`
+      - или `{"status":"error","error":"..."}`
+    - `@JavascriptInterface fun openExternalUrl(url: String): Boolean`: строго валидирует, что `url` начинается с `https://github.com/byakko-rl/byakko-sentinel/` (белый список!), открывает через `Intent(Intent.ACTION_VIEW, Uri.parse(url))` с `FLAG_ACTIVITY_NEW_TASK`, возвращает `true`/`false` (при `ActivityNotFoundException` на Android TV без браузера не падать, вернуть `false`).
+- [ ] **2. Frontend API (`src/shared/api/sentinelApi.ts`)**:
+  - Расширить `ByakkoAndroidBridgeApi` методами `startUpdateCheck` и `openExternalUrl`.
+  - Добавить `AndroidUpdateCheckResult`, `checkForAndroidUpdate(currentVersion: string): Promise<AndroidUpdateCheckResult>` (с таймаутом 12 сек и очисткой callback) и `openAndroidExternalUrl(url: string): boolean`.
+- [ ] **3. Автопроверка при старте (`src/App.tsx`)**:
+  - Если включён `prefs.autoCheckUpdates`, на Android (`osFamily === "android"`) вызывать `checkForAndroidUpdate(info.version)` и при `status === "available"` выставлять `setAvailableUpdateVersion(res.version)` (как на десктопе).
+- [ ] **4. Секция «Обновления» в `SettingsPage.tsx` + i18n (`en.json`, `ru.json`)**:
+  - Убрать скрытие секции обновлений для `isAndroid`: показывать на Android тумблер `autoCheckUpdates`, текущую версию, источник `GitHub Releases (byakko-rl/byakko-sentinel)` и кнопку «Проверить обновления».
+  - Оставить скрытым на Android только нижний блок про `rootAccessTitle` / `winRootAccessTitle` (`!isAndroid && (...)`).
+  - В `handleCheckUpdates()` на Android вызывать `checkForAndroidUpdate(appVersion)` (логируя ошибки в `appendClientLog`).
+  - При `status === "available"` на Android показывать версию, changelog (`notes`) и кнопку «Скачать APK (GitHub Releases)» (`settings.downloadApkOnGithub`), которая вызывает `openAndroidExternalUrl(downloadUrl)`. Если `openAndroidExternalUrl` вернул `false` (например, Android TV без браузера), показать аккуратную подсказку со ссылкой (`settings.openBrowserFallback`).
+  - Добавить новые ключи в `en.json` и `ru.json` со строгим 100% паритетом.
+- [ ] **5. Верификация**:
+  - Прогнать `npx tsc --noEmit && npm run build`, паритет `en.json`/`ru.json`, `:app:compileUniversalReleaseKotlin`, `cargo test --lib`, `cargo clippy --all-targets -- -D warnings`.
+  - Записать отчёт в `docs/ANDROID_AUDIT_REPORT.txt`.
+
+---
+
+## 6. Предыдущий этап — НАРЯД #5 (ЗАВЕРШЁН в `v0.5.4`)
 
 ### Мозг Android (`byakko-android`) — НАРЯД #5: Закрыть 3 OEM-ловушки на Android / Android TV
 **Разрешённые файлы (строго без пересечений)**:

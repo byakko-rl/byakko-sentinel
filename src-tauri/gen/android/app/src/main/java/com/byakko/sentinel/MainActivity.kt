@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private var activeWebView: WebView? = null
@@ -44,5 +45,21 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     activeWebView = webView
     webView.addJavascriptInterface(ByakkoAndroidJsBridge(this), "ByakkoAndroid")
+  }
+
+  fun dispatchJsCallback(callbackId: String, jsonPayload: String) {
+    val safeId = JSONObject.quote(callbackId)
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
+    val safePayload = JSONObject.quote(jsonPayload)
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
+    val script =
+      "(function(){try{var c=window.__byakkoAndroidCallbacks;if(c&&typeof c[$safeId]==='function'){c[$safeId]($safePayload);}}catch(e){}})()"
+    runOnUiThread {
+      if (!isFinishing && !isDestroyed) {
+        activeWebView?.evaluateJavascript(script, null)
+      }
+    }
   }
 }

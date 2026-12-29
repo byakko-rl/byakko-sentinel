@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.KeyguardManager
 import android.app.UiModeManager
 import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -22,7 +24,10 @@ import android.webkit.WebView
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -448,5 +453,179 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
             )
             false
         }
+    }
+
+    @JavascriptInterface
+    fun startUpdateCheck(currentVersion: String, callbackId: String) {
+        val appCtx = activity.applicationContext
+        Thread({
+            val payload = performUpdateCheck(appCtx, currentVersion)
+            activity.dispatchJsCallback(callbackId, payload.toString())
+        }, "byakko-update-check").start()
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (!isAllowedReleaseUrl(trimmed)) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "WARN",
+                "openExternalUrl rejected non-whitelisted URL"
+            )
+            return false
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "WARN",
+                "openExternalUrl: no activity found for browser intent (${e.message ?: "ActivityNotFoundException"})"
+            )
+            false
+        } catch (t: Throwable) {
+            AndroidAuditBridge.logEvent(
+                activity.applicationContext,
+                "ERROR",
+                "openExternalUrl failed: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+            )
+            false
+        }
+    }
+
+    private fun isAllowedReleaseUrl(url: String): Boolean {
+        if (!url.startsWith(ALLOWED_GITHUB_PREFIX)) return false
+        if (url.any { it.isWhitespace() || it.isISOControl() }) return false
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Throwable) {
+            return false
+        }
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals("github.com", ignoreCase = true)
+    }
+
+    private fun performUpdateCheck(context: Context, currentVersion: String): JSONObject {
+        val result = JSONObject()
+        try {
+            val body = fetchHttpsTextWithRedirects(LATEST_MANIFEST_URL, currentVersion)
+            val manifest = JSONObject(body)
+            val rawRemoteVersion = manifest.optString("version", "").trim()
+            if (rawRemoteVersion.isEmpty()) {
+                throw IllegalStateException("Manifest is missing version field")
+            }
+            val cleanRemoteVersion = rawRemoteVersion.removePrefix("v").removePrefix("V")
+            val remoteSemVer = parseSemVer(cleanRemoteVersion)
+                ?: throw IllegalStateException("Invalid remote SemVer: $rawRemoteVersion")
+            val currentSemVer = parseSemVer(currentVersion)
+                ?: throw IllegalStateException("Invalid current SemVer: $currentVersion")
+
+            if (compareSemVer(remoteSemVer, currentSemVer) > 0) {
+                val notes = manifest.optString("notes", "").trim()
+                val downloadUrl = "${ALLOWED_GITHUB_PREFIX}releases/tag/v$cleanRemoteVersion"
+                result.put("status", "available")
+                result.put("version", cleanRemoteVersion)
+                result.put("notes", notes)
+                result.put("downloadUrl", downloadUrl)
+            } else {
+                result.put("status", "up_to_date")
+                result.put("version", cleanRemoteVersion)
+            }
+        } catch (t: Throwable) {
+            val detail = "${t.javaClass.simpleName}: ${t.message ?: "unknown error"}"
+            AndroidAuditBridge.logEvent(context, "WARN", "startUpdateCheck failed: $detail")
+            result.put("status", "error")
+            result.put("error", t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName)
+        }
+        return result
+    }
+
+    private fun fetchHttpsTextWithRedirects(initialUrl: String, currentVersion: String): String {
+        var currentUrl = URL(initialUrl)
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!currentUrl.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Non-HTTPS redirect blocked")
+            }
+            val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = HTTP_TIMEOUT_MS
+                readTimeout = HTTP_TIMEOUT_MS
+                instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "ByakkoSentinel-Android/$currentVersion")
+            }
+            try {
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 ||
+                    code == 308
+                ) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IllegalStateException("HTTP $code without Location header")
+                    if (hop == MAX_REDIRECTS) {
+                        throw IllegalStateException("Too many redirects")
+                    }
+                    currentUrl = URL(currentUrl, location)
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw IllegalStateException("HTTP $code")
+                }
+                conn.inputStream.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(4096)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_MANIFEST_BYTES) {
+                            throw IllegalStateException("Update manifest exceeds size limit")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    return buffer.toString(Charsets.UTF_8.name())
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("Failed to resolve update manifest")
+    }
+
+    private fun parseSemVer(raw: String): IntArray? {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+        val core = cleaned.substringBefore('-').substringBefore('+')
+        val parts = core.split('.')
+        if (parts.isEmpty() || parts.size > 3) return null
+        val major = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        if (major < 0 || minor < 0 || patch < 0) return null
+        return intArrayOf(major, minor, patch)
+    }
+
+    private fun compareSemVer(a: IntArray, b: IntArray): Int {
+        for (i in 0 until 3) {
+            if (a[i] != b[i]) return a[i].compareTo(b[i])
+        }
+        return 0
+    }
+
+    companion object {
+        private const val ALLOWED_GITHUB_PREFIX = "https://github.com/byakko-rl/byakko-sentinel/"
+        private const val LATEST_MANIFEST_URL =
+            "https://github.com/byakko-rl/byakko-sentinel/releases/latest/download/latest.json"
+        private const val HTTP_TIMEOUT_MS = 8_000
+        private const val MAX_REDIRECTS = 5
+        private const val MAX_MANIFEST_BYTES = 256 * 1024
     }
 }
