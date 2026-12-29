@@ -9,9 +9,15 @@ import {
   Play,
   RotateCcw,
   Shield,
+  ShieldOff,
   X,
 } from "lucide-react";
-import { openAndroidSystemSettings } from "@/shared/api/sentinelApi";
+import {
+  acceptFindingRisk,
+  isTauriRuntime,
+  openAndroidSystemSettings,
+  revokeFindingRisk,
+} from "@/shared/api/sentinelApi";
 import { useI18n } from "@/shared/i18n";
 import { localizeFinding } from "@/shared/i18n/findingLocalizer";
 import type {
@@ -64,10 +70,30 @@ interface DashboardPageProps {
   onAuditUpdated?: (audit: AuditRun) => void;
 }
 
+function getAcceptedRiskInfo(
+  finding: Finding,
+): { reason: string } | null {
+  const raw = finding.params?.acceptedRisk;
+  if (
+    raw &&
+    typeof raw === "object" &&
+    (raw as { accepted?: unknown }).accepted === true
+  ) {
+    return {
+      reason:
+        typeof (raw as { reason?: unknown }).reason === "string"
+          ? ((raw as { reason: string }).reason ?? "")
+          : "",
+    };
+  }
+  return null;
+}
+
 function statusDotClass(
   finding: Finding,
   manualCheck?: ResolvedManualSelfCheck | null,
 ): string {
+  if (getAcceptedRiskInfo(finding)) return "bg-[var(--byakko-text-muted)]";
   if (finding.status === "pass") return "bg-[var(--byakko-success)]";
   if (finding.status === "inconclusive") {
     return manualCheck ? manualCheck.dotClass : "bg-[var(--byakko-text-muted)]";
@@ -101,13 +127,16 @@ export function DashboardPage({
   const sys = latestAudit?.systemInfo ?? appInfo?.systemInfo;
   const score = latestAudit?.score ?? null;
 
-  const [scope, setScope] = useState<"priority" | "all">("priority");
+  const [scope, setScope] = useState<"priority" | "all" | "accepted">("priority");
   const [search, setSearch] = useState("");
   const [sevFilter, setSevFilter] = useState<"all" | Severity>("all");
   const [moduleFilter, setModuleFilter] = useState<"all" | ModuleId>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [acceptOpen, setAcceptOpen] = useState(false);
+  const [acceptReason, setAcceptReason] = useState("");
+  const [riskBusy, setRiskBusy] = useState(false);
   const [optimisticSelfChecks, setOptimisticSelfChecks] = useState<
     Record<string, string>
   >({});
@@ -145,6 +174,11 @@ export function DashboardPage({
     return sortFindingsByPriority(latestAudit.modules.flatMap((m) => m.findings));
   }, [latestAudit]);
 
+  const acceptedCount = useMemo(
+    () => allFindings.filter((f) => getAcceptedRiskInfo(f) !== null).length,
+    [allFindings],
+  );
+
   const manualCheckMap = useMemo(() => {
     const map = new Map<string, ResolvedManualSelfCheck>();
     for (const f of allFindings) {
@@ -168,14 +202,19 @@ export function DashboardPage({
   const filteredFindings = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allFindings.filter((f) => {
-      if (
-        scope === "priority" &&
-        moduleFilter === "all" &&
-        sevFilter === "all" &&
-        !q &&
-        f.status === "pass"
-      ) {
-        return false;
+      const isAccepted = getAcceptedRiskInfo(f) !== null;
+      if (scope === "accepted") {
+        if (!isAccepted) return false;
+      } else if (scope === "priority") {
+        if (isAccepted) return false;
+        if (
+          moduleFilter === "all" &&
+          sevFilter === "all" &&
+          !q &&
+          f.status === "pass"
+        ) {
+          return false;
+        }
       }
       if (sevFilter !== "all" && f.severity !== sevFilter) return false;
       if (moduleFilter !== "all" && f.module !== moduleFilter) return false;
@@ -220,6 +259,46 @@ export function DashboardPage({
   const selectedManualCheck = selectedFinding
     ? (manualCheckMap.get(selectedFinding.id) ?? null)
     : null;
+
+  const selectedAcceptedRisk = selectedFinding
+    ? getAcceptedRiskInfo(selectedFinding)
+    : null;
+
+  useEffect(() => {
+    setAcceptOpen(false);
+    setAcceptReason("");
+  }, [selectedFinding?.id]);
+
+  async function handleConfirmAcceptSelected(finding: Finding) {
+    setRiskBusy(true);
+    try {
+      const updated = await acceptFindingRisk(
+        latestAudit?.id,
+        finding.ruleId,
+        finding.component,
+        acceptReason.trim(),
+      );
+      setAcceptOpen(false);
+      setAcceptReason("");
+      if (updated) onAuditUpdated?.(updated);
+    } finally {
+      setRiskBusy(false);
+    }
+  }
+
+  async function handleRevokeSelected(finding: Finding) {
+    setRiskBusy(true);
+    try {
+      const updated = await revokeFindingRisk(
+        latestAudit?.id,
+        finding.ruleId,
+        finding.component,
+      );
+      if (updated) onAuditUpdated?.(updated);
+    } finally {
+      setRiskBusy(false);
+    }
+  }
 
   const manualSummary = useMemo(() => {
     let safe = 0;
@@ -437,6 +516,17 @@ export function DashboardPage({
                 >
                   {t("overview.scopeAll")} ({allFindings.length})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("accepted")}
+                  className={`border-l border-[var(--byakko-border)] px-2.5 py-1 text-[11.5px] font-medium cursor-pointer transition-colors ${
+                    scope === "accepted"
+                      ? "bg-[var(--byakko-accent-soft)] text-[var(--byakko-text-primary)] font-semibold"
+                      : "text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)]"
+                  }`}
+                >
+                  {t("overview.scopeAccepted")} ({acceptedCount})
+                </button>
               </div>
 
               <input
@@ -500,6 +590,7 @@ export function DashboardPage({
                   const loc = localizeFinding(finding, locale);
                   const isSelected = finding.id === selectedId;
                   const manualCheck = manualCheckMap.get(finding.id) ?? null;
+                  const acceptedInfo = getAcceptedRiskInfo(finding);
                   return (
                     <div
                       key={finding.id}
@@ -520,31 +611,35 @@ export function DashboardPage({
                         isSelected
                           ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
                           : "hover:bg-[var(--byakko-surface-hover)]"
-                      }`}
+                      } ${acceptedInfo ? "opacity-75" : ""}`}
                     >
                       <div className="flex items-center shrink-0">
                         <Badge
                           tone={
-                            finding.status === "pass"
-                              ? "success"
-                              : finding.status === "inconclusive"
-                                ? manualCheck
-                                  ? manualCheck.badgeTone
-                                  : "neutral"
-                                : severityTone(finding.severity)
+                            acceptedInfo
+                              ? "neutral"
+                              : finding.status === "pass"
+                                ? "success"
+                                : finding.status === "inconclusive"
+                                  ? manualCheck
+                                    ? manualCheck.badgeTone
+                                    : "neutral"
+                                  : severityTone(finding.severity)
                           }
                         >
                           <span
                             className={`h-[6px] w-[6px] shrink-0 rounded-full ${statusDotClass(finding, manualCheck)}`}
                           />
                           <span>
-                            {finding.status === "pass"
-                              ? t("findingStatus.pass")
-                              : finding.status === "inconclusive"
-                                ? manualCheck
-                                  ? manualCheck.shortBadge
-                                  : t("findingStatus.inconclusive")
-                                : t(`severity.${finding.severity}`)}
+                            {acceptedInfo
+                              ? t("findings.acceptedBadge")
+                              : finding.status === "pass"
+                                ? t("findingStatus.pass")
+                                : finding.status === "inconclusive"
+                                  ? manualCheck
+                                    ? manualCheck.shortBadge
+                                    : t("findingStatus.inconclusive")
+                                  : t(`severity.${finding.severity}`)}
                           </span>
                         </Badge>
                       </div>
@@ -583,7 +678,9 @@ export function DashboardPage({
                 const isActiveFilter = moduleFilter === modId;
                 const autoIssueCount = mod
                   ? mod.findings.filter(
-                      (f) => f.status === "fail" || f.status === "warn",
+                      (f) =>
+                        (f.status === "fail" || f.status === "warn") &&
+                        getAcceptedRiskInfo(f) === null,
                     ).length
                   : 0;
                 const inconclusiveFindings = mod
@@ -751,7 +848,9 @@ export function DashboardPage({
                     <Badge tone={severityTone(selectedFinding.severity)}>
                       {t(`severity.${selectedFinding.severity}`)}
                     </Badge>
-                    {selectedManualCheck ? (
+                    {selectedAcceptedRisk ? (
+                      <Badge tone="neutral">{t("findings.acceptedBadge")}</Badge>
+                    ) : selectedManualCheck ? (
                       <Badge tone={selectedManualCheck.badgeTone}>
                         {selectedManualCheck.shortBadge}
                       </Badge>
@@ -764,6 +863,82 @@ export function DashboardPage({
                   <h2 className="text-[14px] font-semibold leading-snug text-[var(--byakko-text-primary)]">
                     <InlineCodeText text={selectedLocalized.title} />
                   </h2>
+
+                  {isTauriRuntime() &&
+                    (selectedFinding.status === "fail" ||
+                      selectedFinding.status === "warn") && (
+                      <div className="mt-1">
+                        {selectedAcceptedRisk ? (
+                          <div className="space-y-2">
+                            {selectedAcceptedRisk.reason && (
+                              <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--byakko-text-secondary)]">
+                                <span className="font-semibold text-[var(--byakko-text-muted)]">
+                                  {t("findings.acceptedReasonLabel")}:{" "}
+                                </span>
+                                {selectedAcceptedRisk.reason}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={riskBusy}
+                              onClick={() =>
+                                void handleRevokeSelected(selectedFinding)
+                              }
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-50 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>{t("findings.revokeRiskButton")}</span>
+                            </button>
+                          </div>
+                        ) : acceptOpen ? (
+                          <div className="space-y-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-2.5">
+                            <input
+                              type="text"
+                              maxLength={500}
+                              value={acceptReason}
+                              onChange={(e) => setAcceptReason(e.target.value)}
+                              placeholder={t("findings.acceptRiskPlaceholder")}
+                              className="w-full rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] focus:border-[var(--byakko-accent)] focus:outline-none"
+                            />
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={riskBusy}
+                                onClick={() =>
+                                  void handleConfirmAcceptSelected(
+                                    selectedFinding,
+                                  )
+                                }
+                                className="flex-1 rounded-[4px] bg-[var(--byakko-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-50 cursor-pointer"
+                              >
+                                {t("findings.acceptRiskSave")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={riskBusy}
+                                onClick={() => {
+                                  setAcceptOpen(false);
+                                  setAcceptReason("");
+                                }}
+                                className="rounded-[4px] border border-[var(--byakko-border)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                              >
+                                {t("findings.acceptRiskCancel")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={riskBusy}
+                            onClick={() => setAcceptOpen(true)}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:border-[var(--byakko-accent)] hover:bg-[var(--byakko-accent-soft)] disabled:opacity-50 transition-colors cursor-pointer"
+                          >
+                            <ShieldOff className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                            <span>{t("findings.acceptRiskButton")}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                 </div>
 
                 {/* Uniform Block 1: Description */}

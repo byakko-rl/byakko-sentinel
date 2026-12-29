@@ -197,7 +197,7 @@
     "ruleId": "Правило",
     "requiresElevation": "Для полной проверки нужны повышенные права",
     "acceptedBadge": "Риск принят",
-    "acceptRiskButton": "Принять риск",
+    "acceptRiskButton": "Я принимаю риски",
     "revokeRiskButton": "Вернуть в оценку",
     "acceptRiskPlaceholder": "Причина (необязательно, напр. «нужен SSH» или «рабочий инструмент»)...",
     "acceptRiskSave": "Подтвердить",
@@ -352,6 +352,7 @@
     "findingsSection": "Находки аудита",
     "scopePriority": "Приоритетные",
     "scopeAll": "Все",
+    "scopeAccepted": "Принятые",
     "clickModuleToFilter": "Клик — фильтр по модулю",
     "toggleMenu": "Развернуть / свернуть меню навигации",
     "selectFindingHint": "Выберите находку слева, чтобы увидеть влияние, доказательства и рекомендации."

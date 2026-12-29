@@ -2,12 +2,17 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.6.1] - 2026-12-29
+
+### Streamlined Risk Acceptance on Overview
+- Moved **I accept the risk** / **Restore to score** controls directly into the **Overview** finding inspector and added an **Accepted** filter tab alongside **Priority** and **All**, updating the score, counters, and module matrix live.
+- Removed the Audit Profiles selector from Settings to keep scoring transparent, single-formula, and clutter-free.
+
 ## [0.6.0] - 2026-12-29
 
-### Audit Profiles, Risk Acceptance & Major Cross-Platform Engine Upgrade
-- **Audit Profiles & Local Risk Acceptance (Linux, Windows, Android & Android TV)**:
-  - Added 3 deterministic scoring profiles in Settings: **Home** (balanced), **Public Wi-Fi** (stricter weighting on Firewall, Network Exposure, and SSH), and **Developer** (relaxes Low/Medium penalties on expected dev tools while never waiving Critical issues). Switching profiles immediately recalculates the latest audit.
-  - Added **Accept risk** (with optional reason, persisted in local SQLite `accepted_risks` via schema v2) and **Restore to score** directly on every finding card and in Settings. Accepted findings incur 0 penalty while preserving verbatim `technical_evidence`.
+### Local Risk Acceptance & Major Cross-Platform Engine Upgrade
+- **Local Risk Acceptance on Overview (Linux, Windows, Android & Android TV)**:
+  - Added **I accept the risk** (with optional reason, persisted in local SQLite `accepted_risks` via schema v2) and **Restore to score** directly in the Overview finding inspector and finding cards, plus an **Accepted** filter tab on Overview. Accepted findings immediately recalculate the score and module counters while preserving verbatim `technical_evidence`.
 - **Linux Multi-Distro Support**:
   - Expanded read-only Linux auditing beyond Ubuntu/Debian to **Fedora / RHEL / Rocky / Alma / CentOS** (`dnf`, `firewalld`, SELinux `getenforce`/`sestatus`, `/etc/yum.repos.d/*.repo`), **Arch / Manjaro / EndeavourOS / CachyOS** (`checkupdates`/`pacman`, `/etc/pacman.conf`), and **openSUSE / SLES** (`zypper --no-refresh`, `firewalld`, `/etc/zypp/repos.d/*.repo`).
 - **Windows 10/11 Engine Upgrade**:

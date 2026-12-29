@@ -81,10 +81,9 @@ pub async fn run_security_audit(
     .await
     .map_err(|e| AppError::Internal(format!("Audit worker task failed: {e}")))?;
 
-    let prefs = db.get_preferences().unwrap_or_default();
     let accepted = db.list_accepted_risks().unwrap_or_default();
     apply_accepted_risks(&mut audit.modules, &accepted);
-    audit.score = calculate_score_with_profile(&audit.modules, &prefs.audit_profile);
+    audit.score = calculate_score_with_profile(&audit.modules, "home");
 
     db.save_audit_run(&audit)?;
     Ok(audit)
@@ -106,10 +105,9 @@ pub async fn run_privileged_audit(
     .await
     .map_err(|e| AppError::Internal(format!("Privileged audit worker failed: {e}")))??;
 
-    let prefs = db.get_preferences().unwrap_or_default();
     let accepted = db.list_accepted_risks().unwrap_or_default();
     apply_accepted_risks(&mut audit.modules, &accepted);
-    audit.score = calculate_score_with_profile(&audit.modules, &prefs.audit_profile);
+    audit.score = calculate_score_with_profile(&audit.modules, "home");
 
     db.save_audit_run(&audit)?;
     Ok(audit)
@@ -328,12 +326,11 @@ pub fn accept_finding_risk(
     db: State<'_, Database>,
 ) -> AppResult<Option<AuditRun>> {
     db.upsert_accepted_risk(&rule_id, &component, &reason)?;
-    let prefs = db.get_preferences().unwrap_or_default();
     let accepted = db.list_accepted_risks()?;
     if let Some(aid) = audit_id.filter(|s| !s.trim().is_empty()) {
-        db.recalculate_audit_with_context(&aid, &prefs.audit_profile, &accepted)
+        db.recalculate_audit_with_context(&aid, "home", &accepted)
     } else if let Some(latest) = db.get_latest_audit_run()? {
-        db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
+        db.recalculate_audit_with_context(&latest.id, "home", &accepted)
     } else {
         Ok(None)
     }
@@ -347,12 +344,11 @@ pub fn revoke_finding_risk(
     db: State<'_, Database>,
 ) -> AppResult<Option<AuditRun>> {
     db.remove_accepted_risk(&rule_id, &component)?;
-    let prefs = db.get_preferences().unwrap_or_default();
     let accepted = db.list_accepted_risks()?;
     if let Some(aid) = audit_id.filter(|s| !s.trim().is_empty()) {
-        db.recalculate_audit_with_context(&aid, &prefs.audit_profile, &accepted)
+        db.recalculate_audit_with_context(&aid, "home", &accepted)
     } else if let Some(latest) = db.get_latest_audit_run()? {
-        db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
+        db.recalculate_audit_with_context(&latest.id, "home", &accepted)
     } else {
         Ok(None)
     }
@@ -363,7 +359,6 @@ pub fn recalculate_latest_audit(db: State<'_, Database>) -> AppResult<Option<Aud
     let Some(latest) = db.get_latest_audit_run()? else {
         return Ok(None);
     };
-    let prefs = db.get_preferences().unwrap_or_default();
     let accepted = db.list_accepted_risks()?;
-    db.recalculate_audit_with_context(&latest.id, &prefs.audit_profile, &accepted)
+    db.recalculate_audit_with_context(&latest.id, "home", &accepted)
 }

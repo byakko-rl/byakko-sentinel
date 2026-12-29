@@ -197,7 +197,7 @@
     "ruleId": "Rule",
     "requiresElevation": "Elevation needed for full check",
     "acceptedBadge": "Accepted risk",
-    "acceptRiskButton": "Accept risk",
+    "acceptRiskButton": "I accept the risk",
     "revokeRiskButton": "Restore to score",
     "acceptRiskPlaceholder": "Optional reason (e.g. intentional SSH or dev tool)...",
     "acceptRiskSave": "Confirm",
@@ -352,6 +352,7 @@
     "findingsSection": "Audit Findings",
     "scopePriority": "Priority",
     "scopeAll": "All",
+    "scopeAccepted": "Accepted",
     "clickModuleToFilter": "Click a module to filter",
     "toggleMenu": "Expand / collapse navigation menu",
     "selectFindingHint": "Select a finding to inspect details, impact, and remediation."
