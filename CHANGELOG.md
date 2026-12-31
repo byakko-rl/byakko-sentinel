@@ -2,6 +2,15 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.6.4] - 2026-12-31
+
+### Privacy-Preserving Feedback & Support Link in Settings
+- **Feedback & Support in Settings (Linux, Windows, Android & Android TV)**:
+  - Added a **Report a Bug / Suggest a Feature** button in **Settings** that opens the official Byakko Sentinel web form (`https://byakko-rl.github.io/feedback/sentinel/?os=<platform>&v=<version>`) in the user's system browser.
+  - Preserves 100% offline / zero-telemetry guarantees: no data is ever transmitted from inside the application, and only the generic OS family (`linux`, `windows`, `android`, `android-tv`) and app version are prefilled in the URL.
+  - Added strict HTTPS allowlist validation (`byakko-rl.github.io` and `github.com/byakko-rl/byakko-sentinel`) on both Desktop (`open_external_url` without shell execution) and Android (`AndroidAuditBridge.openExternalUrl`).
+  - On **Android TV**, displays a compact readable short URL (`byakko-rl.github.io/feedback/sentinel`) alongside the button for easy mobile access, plus a graceful fallback address if no system browser is installed.
+
 ## [0.6.3] - 2026-12-30
 
 ### Linux `.rpm` & `.AppImage` Packages + Repository & CI Polish

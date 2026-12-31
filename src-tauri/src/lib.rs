@@ -44,6 +44,7 @@ pub fn run() {
             commands::update_preferences,
             commands::get_storage_stats,
             commands::open_storage_directory,
+            commands::open_external_url,
             commands::run_security_audit,
             commands::get_privileged_audit_plan,
             commands::run_privileged_audit,

@@ -341,6 +341,12 @@
     "acceptedRisksTitle": "Accepted Risks",
     "acceptedRisksEmpty": "No accepted risks yet. You can accept a finding directly inside any audit card.",
     "acceptedRisksRevoke": "Restore",
+    "feedbackTitle": "Feedback & Support",
+    "feedbackDescription": "Found a bug or have an idea for a new read-only check? Open the official web form in your system browser.",
+    "feedbackButton": "Report a Bug / Suggest a Feature",
+    "feedbackPrivacyNote": "Opens your system browser with only your OS family and app version prefilled. Byakko Sentinel never sends any data from inside the app.",
+    "feedbackTvHint": "On Android TV, you can also open the form from your phone or PC at:",
+    "feedbackOpenError": "Could not launch a system browser automatically. Open this address manually:",
     "uiScales": {
       "compact": "Compact",
       "standard": "Standard",

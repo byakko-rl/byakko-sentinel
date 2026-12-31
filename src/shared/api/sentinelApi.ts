@@ -113,6 +113,21 @@ export function openAndroidExternalUrl(url: string): boolean {
   }
 }
 
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (getAndroidBridge()?.openExternalUrl) {
+    return openAndroidExternalUrl(url);
+  }
+  if (isTauriRuntime()) {
+    try {
+      await invoke<void>("open_external_url", { url });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 export function checkForAndroidUpdate(
   currentVersion: string,
 ): Promise<AndroidUpdateCheckResult> {

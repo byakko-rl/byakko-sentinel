@@ -663,6 +663,85 @@ pub fn open_directory_in_file_manager(dir: &Path) -> Result<(), CommandRunError>
     }
 }
 
+const ALLOWED_EXTERNAL_URL_PREFIXES: &[&str] = &[
+    "https://byakko-rl.github.io/",
+    "https://github.com/byakko-rl/byakko-sentinel/",
+];
+
+/// Validates that an external URL is strictly HTTPS, belongs to the official Byakko
+/// allowlist, and contains no whitespace, control characters, or shell metacharacters.
+pub fn is_allowed_external_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.len() > 512 {
+        return false;
+    }
+    if !ALLOWED_EXTERNAL_URL_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return false;
+    }
+    !trimmed.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '"' | '\'' | '`' | '$' | ';' | '|' | '<' | '>' | '\\')
+    })
+}
+
+/// Safely opens an allowlisted HTTPS URL in the user's default system browser without a shell.
+pub fn open_external_url_in_browser(url: &str) -> Result<(), CommandRunError> {
+    let trimmed = url.trim();
+    if !is_allowed_external_url(trimmed) {
+        return Err(CommandRunError::InvalidArgument);
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let bin = AllowedBinary::XdgOpen
+            .resolve()
+            .ok_or(CommandRunError::BinaryNotFound)?;
+        Command::new(bin)
+            .arg(trimmed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        // Use rundll32 url.dll,FileProtocolHandler directly (no cmd.exe shell),
+        // so query parameters containing '&' are never interpreted as shell separators.
+        let mut cmd = Command::new("rundll32.exe");
+        configure_no_window(&mut cmd);
+        cmd.arg("url.dll,FileProtocolHandler")
+            .arg(trimmed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg(trimmed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = trimmed;
+        Err(CommandRunError::BinaryNotFound)
+    }
+}
+
 /// Runs our own compiled binary in strictly read-only `--privileged-probe` mode via `/usr/bin/pkexec`.
 /// Preserves only the minimal desktop session variables required by the Polkit authentication prompt.
 #[cfg(target_os = "linux")]
@@ -912,5 +991,30 @@ mod tests {
             0x8E, 0xA1, 0xE0, 0xA0, 0xA1, 0xAE, 0xE2, 0xE7, 0xA8, 0xAA, b' ', b'C', b'O', b'M',
         ];
         assert_eq!(decode_console_output(cp866_com), "Обработчик COM");
+    }
+
+    #[test]
+    fn validates_allowlisted_external_urls() {
+        assert!(is_allowed_external_url(
+            "https://byakko-rl.github.io/feedback/sentinel/?os=linux&v=0.6.3"
+        ));
+        assert!(is_allowed_external_url(
+            "https://byakko-rl.github.io/feedback/sentinel/?os=android-tv&v=0.6.4"
+        ));
+        assert!(is_allowed_external_url(
+            "https://github.com/byakko-rl/byakko-sentinel/releases/latest"
+        ));
+
+        // Reject non-HTTPS, foreign hosts, and shell/whitespace injection
+        assert!(!is_allowed_external_url(
+            "http://byakko-rl.github.io/feedback/sentinel/"
+        ));
+        assert!(!is_allowed_external_url("https://example.com/feedback"));
+        assert!(!is_allowed_external_url(
+            "https://byakko-rl.github.io/feedback/sentinel/?os=linux;rm -rf /"
+        ));
+        assert!(!is_allowed_external_url(
+            "https://byakko-rl.github.io/feedback/sentinel/\" && calc.exe"
+        ));
     }
 }

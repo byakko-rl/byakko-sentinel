@@ -534,7 +534,7 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun openExternalUrl(url: String): Boolean {
         val trimmed = url.trim()
-        if (!isAllowedReleaseUrl(trimmed)) {
+        if (!isAllowedExternalUrl(trimmed)) {
             AndroidAuditBridge.logEvent(
                 activity.applicationContext,
                 "WARN",
@@ -565,16 +565,19 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
         }
     }
 
-    private fun isAllowedReleaseUrl(url: String): Boolean {
-        if (!url.startsWith(ALLOWED_GITHUB_PREFIX)) return false
-        if (url.any { it.isWhitespace() || it.isISOControl() }) return false
+    private fun isAllowedExternalUrl(url: String): Boolean {
+        val matchesGithub = url.startsWith(ALLOWED_GITHUB_PREFIX)
+        val matchesSite = url.startsWith(ALLOWED_SITE_PREFIX)
+        if (!matchesGithub && !matchesSite) return false
+        if (url.length > 512 || url.any { it.isWhitespace() || it.isISOControl() }) return false
         val uri = try {
             Uri.parse(url)
         } catch (_: Throwable) {
             return false
         }
-        return uri.scheme.equals("https", ignoreCase = true) &&
-            uri.host.equals("github.com", ignoreCase = true)
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        return (matchesGithub && uri.host.equals("github.com", ignoreCase = true)) ||
+            (matchesSite && uri.host.equals("byakko-rl.github.io", ignoreCase = true))
     }
 
     private fun performUpdateCheck(context: Context, currentVersion: String): JSONObject {
@@ -689,6 +692,7 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
 
     companion object {
         private const val ALLOWED_GITHUB_PREFIX = "https://github.com/byakko-rl/byakko-sentinel/"
+        private const val ALLOWED_SITE_PREFIX = "https://byakko-rl.github.io/"
         private const val LATEST_MANIFEST_URL =
             "https://github.com/byakko-rl/byakko-sentinel/releases/latest/download/latest.json"
         private const val HTTP_TIMEOUT_MS = 8_000

@@ -7,6 +7,7 @@ import {
   FolderOpen,
   KeyRound,
   Loader2,
+  MessageSquarePlus,
   RefreshCw,
   Share2,
   Trash2,
@@ -21,6 +22,7 @@ import {
   getAndroidBridge,
   getDiagnosticsLog,
   openAndroidExternalUrl,
+  openExternalUrl,
   openStorageDirectory,
   pickDiagnosticsLogSavePath,
   relaunchApp,
@@ -42,6 +44,7 @@ interface SettingsPageProps {
   storageStats: StorageStats | null;
   appVersion: string;
   osFamily?: string;
+  isTv?: boolean;
   canUseDesktopRuntime: boolean;
   onOpenElevatedAudit: () => void;
   onSavePreferences: (next: AppPreferences) => Promise<void>;
@@ -97,6 +100,7 @@ export function SettingsPage({
   storageStats,
   appVersion,
   osFamily,
+  isTv = false,
   canUseDesktopRuntime,
   onOpenElevatedAudit,
   onSavePreferences,
@@ -104,6 +108,17 @@ export function SettingsPage({
   const { t } = useI18n();
   const isAndroid = osFamily === "android";
   const isWindows = osFamily === "windows";
+  const feedbackPlatform = isAndroid
+    ? isTv
+      ? "android-tv"
+      : "android"
+    : isWindows
+      ? "windows"
+      : "linux";
+  const feedbackUrl = `https://byakko-rl.github.io/feedback/sentinel/?os=${feedbackPlatform}&v=${encodeURIComponent(appVersion)}`;
+  const [feedbackFallbackUrl, setFeedbackFallbackUrl] = useState<string | null>(
+    null,
+  );
   const [draft, setDraft] = useState<AppPreferences>(preferences);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -333,6 +348,19 @@ export function SettingsPage({
         );
       }
       setUpdateState({ kind: "unavailable", detail });
+    }
+  }
+
+  async function handleOpenFeedback() {
+    setFeedbackFallbackUrl(null);
+    const opened = await openExternalUrl(feedbackUrl);
+    if (!opened) {
+      setFeedbackFallbackUrl(feedbackUrl);
+      void appendClientLog(
+        "WARN",
+        "feedback",
+        `No system browser available to open feedback URL: ${feedbackUrl}`,
+      );
     }
   }
 
@@ -977,7 +1005,60 @@ export function SettingsPage({
             </div>
           </section>
 
-          {/* 6. Privacy Guarantees */}
+          {/* 6. Feedback & Support (strictly external browser link, zero telemetry) */}
+          <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">
+                {t("settings.feedbackTitle")}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.feedbackDescription")}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!canUseDesktopRuntime}
+                  onClick={() => void handleOpenFeedback()}
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--byakko-accent-border)] bg-[var(--byakko-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-accent)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>{t("settings.feedbackButton")}</span>
+                  <ExternalLink className="h-3 w-3 opacity-80" />
+                </button>
+              </div>
+
+              <p className="text-xs leading-relaxed text-[var(--byakko-text-muted)]">
+                {t("settings.feedbackPrivacyNote")}
+              </p>
+
+              {isTv && (
+                <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-2 text-xs space-y-1">
+                  <div className="text-[var(--byakko-text-secondary)]">
+                    {t("settings.feedbackTvHint")}
+                  </div>
+                  <div className="font-mono text-[12px] font-semibold text-[var(--byakko-accent)]">
+                    byakko-rl.github.io/feedback/sentinel
+                  </div>
+                </div>
+              )}
+
+              {feedbackFallbackUrl && (
+                <div className="rounded-[5px] border border-[var(--byakko-warning-border)] bg-[var(--byakko-warning-soft)] px-3 py-2 text-xs space-y-1">
+                  <div className="text-[var(--byakko-warning)]">
+                    {t("settings.feedbackOpenError")}
+                  </div>
+                  <div className="font-mono text-[11px] text-[var(--byakko-text-primary)] break-all select-all">
+                    {feedbackFallbackUrl}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 7. Privacy Guarantees */}
           <section className="grid grid-cols-1 gap-5 py-5 md:grid-cols-[240px_1fr]">
             <div>
               <h2 className="text-[13.5px] font-semibold text-[var(--byakko-text-primary)]">

@@ -1,4 +1,4 @@
-use crate::engine::command_runner::open_directory_in_file_manager;
+use crate::engine::command_runner::{open_directory_in_file_manager, open_external_url_in_browser};
 use crate::engine::privileged::{
     build_privileged_audit_plan, run_combined_privileged_audit, PrivilegedAuditPlan,
 };
@@ -59,6 +59,12 @@ pub fn open_storage_directory(db: State<'_, Database>) -> AppResult<()> {
         .ok_or_else(|| AppError::Internal("Database directory not found".to_string()))?;
     open_directory_in_file_manager(dir)
         .map_err(|e| AppError::Internal(format!("Failed to open storage folder: {e}")))
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> AppResult<()> {
+    open_external_url_in_browser(&url)
+        .map_err(|e| AppError::Validation(format!("Failed to open external URL: {e}")))
 }
 
 #[tauri::command]
