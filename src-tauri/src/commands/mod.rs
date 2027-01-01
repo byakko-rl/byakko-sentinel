@@ -6,8 +6,8 @@ use crate::engine::runner::AuditRunner;
 use crate::engine::scoring::{apply_accepted_risks, calculate_score_with_profile};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    AcceptedRisk, AppInfo, AppPreferences, AuditRun, AuditSummary, ModuleId, ReportExportRecord,
-    ReportFormat, StorageStats,
+    AcceptedRisk, AppInfo, AppPreferences, AuditRun, AuditSummary, ImportedDeviceSummary, ModuleId,
+    ReportExportRecord, ReportFormat, StorageStats,
 };
 use crate::platform::{default_platform_provider, detect_basic_system_info};
 use crate::reporting::diff::{compare_audit_runs, AuditComparison};
@@ -367,4 +367,106 @@ pub fn recalculate_latest_audit(db: State<'_, Database>) -> AppResult<Option<Aud
     };
     let accepted = db.list_accepted_risks()?;
     db.recalculate_audit_with_context(&latest.id, "home", &accepted)
+}
+
+#[tauri::command]
+pub async fn recheck_single_module(
+    audit_id: Option<String>,
+    module: ModuleId,
+    db: State<'_, Database>,
+) -> AppResult<AuditRun> {
+    let fresh = tauri::async_runtime::spawn_blocking(move || {
+        let runner = AuditRunner::new(default_platform_provider());
+        runner.run_audit(Some(&[module]))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Module re-check worker task failed: {e}")))?;
+
+    let fresh_module = fresh
+        .modules
+        .into_iter()
+        .find(|m| m.module == module)
+        .ok_or_else(|| {
+            AppError::Internal(format!(
+                "Re-check runner did not return results for module '{}'",
+                module.as_str()
+            ))
+        })?;
+
+    let existing_opt = if let Some(aid) = audit_id.filter(|s| !s.trim().is_empty()) {
+        db.get_audit_run(&aid)?
+    } else {
+        db.get_latest_audit_run()?
+    };
+
+    let accepted = db.list_accepted_risks().unwrap_or_default();
+
+    let Some(mut existing) = existing_opt else {
+        let mut fallback = AuditRun {
+            id: fresh.id,
+            started_at: fresh.started_at,
+            completed_at: fresh.completed_at,
+            duration_ms: fresh.duration_ms,
+            app_version: fresh.app_version,
+            system_info: fresh.system_info,
+            score: fresh.score,
+            modules: vec![fresh_module],
+        };
+        apply_accepted_risks(&mut fallback.modules, &accepted);
+        fallback.score = calculate_score_with_profile(&fallback.modules, "home");
+        db.save_audit_run(&fallback)?;
+        return Ok(fallback);
+    };
+
+    if let Some(slot) = existing.modules.iter_mut().find(|m| m.module == module) {
+        *slot = fresh_module;
+    } else {
+        existing.modules.push(fresh_module);
+    }
+
+    existing.completed_at = fresh.completed_at;
+    existing.duration_ms = existing
+        .modules
+        .iter()
+        .map(|m| m.duration_ms)
+        .sum::<u64>()
+        .max(fresh.duration_ms);
+
+    apply_accepted_risks(&mut existing.modules, &accepted);
+    existing.score = calculate_score_with_profile(&existing.modules, "home");
+    db.replace_audit_module(&existing, module)?;
+
+    Ok(existing)
+}
+
+#[tauri::command]
+pub fn import_device_report_json(
+    raw_json: String,
+    file_name: Option<String>,
+    db: State<'_, Database>,
+) -> AppResult<ImportedDeviceSummary> {
+    db.import_device_report_json(&raw_json, file_name.as_deref())
+}
+
+#[tauri::command]
+pub fn list_imported_device_reports(
+    db: State<'_, Database>,
+) -> AppResult<Vec<ImportedDeviceSummary>> {
+    db.list_imported_device_reports()
+}
+
+#[tauri::command]
+pub fn get_imported_device_report(
+    report_id: String,
+    db: State<'_, Database>,
+) -> AppResult<Option<AuditRun>> {
+    db.get_imported_device_report(&report_id)
+}
+
+#[tauri::command]
+pub fn delete_imported_device_report(
+    report_id: String,
+    db: State<'_, Database>,
+) -> AppResult<bool> {
+    db.delete_imported_device_report(&report_id)
 }

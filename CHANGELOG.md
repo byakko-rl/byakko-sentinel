@@ -2,6 +2,16 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.7.1] - 2027-01-01
+
+### Single-Module Re-Check & Offline Device Center
+- **Single-Module Re-Check (Overview Finding Inspector)**:
+  - Added a one-click **Re-check module** button directly inside the finding details pane on the Overview screen.
+  - Re-runs only the selected module in 1-2 seconds, merges the fresh findings into the current audit run, re-applies accepted risks, preserves manual self-checks on all other modules, recalculates the security score and counters live, and persists the update in SQLite.
+- **Offline Device Center (Reports & History)**:
+  - Added a new **Device Center** tab under **Reports & History** for 100% offline multi-device visibility across your Linux PC, Windows computer, Android smartphone, and Android TV (zero cloud services, zero accounts, zero network calls).
+  - Import standalone JSON reports exported from your other devices into local SQLite (schema v3) with strict schema and 10 MB size validation, automatic per-device snapshot updates, multi-device summary metrics (tracked devices, average score, total critical & high issues), full read-only finding inspection, and one-click removal.
+
 ## [0.7.0] - 2027-01-01
 
 ### Deep Cross-Platform Security Engine Upgrade (22 New Read-Only Rules)

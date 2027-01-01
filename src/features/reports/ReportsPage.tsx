@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -10,20 +10,29 @@ import {
   FileText,
   GitCompare,
   History,
+  Laptop,
+  MonitorSmartphone,
   Share2,
+  Smartphone,
   Trash2,
+  Tv,
+  Upload,
   X,
 } from "lucide-react";
 import {
   appendClientLog,
   compareAudits,
   deleteAudit,
+  deleteImportedDeviceReport,
   exportAuditReport,
   exportDiagnosticsLog,
   getAndroidBridge,
   getAuditById,
   getDiagnosticsLog,
+  getImportedDeviceReport,
+  importDeviceReportJson,
   listAuditHistory,
+  listImportedDeviceReports,
   listReportExports,
   pickDiagnosticsLogSavePath,
   pickReportSavePath,
@@ -37,6 +46,7 @@ import type {
   AuditComparison,
   AuditRun,
   AuditSummary,
+  ImportedDeviceSummary,
   ReportExportRecord,
   ReportFormat,
   StorageStats,
@@ -57,14 +67,36 @@ import {
   sortFindingsByPriority,
 } from "@/shared/ui/auditHelpers";
 
-type ReportsTab = "history" | "compare" | "exports";
+type ReportsTab = "history" | "devices" | "compare" | "exports";
 
 interface ReportsPageProps {
   storageStats: StorageStats | null;
+  latestAudit?: AuditRun | null;
   canUseDesktopRuntime: boolean;
   autoExpandEvidence: boolean;
   osFamily?: string;
   onDataMutated: () => Promise<void>;
+}
+
+function devicePlatformMeta(osFamily: string, osName: string): {
+  label: string;
+  icon: "tv" | "mobile" | "desktop";
+} {
+  const fam = osFamily.toLowerCase();
+  const name = osName.toLowerCase();
+  if (fam === "android") {
+    if (name.includes("tv")) {
+      return { label: "Android TV", icon: "tv" };
+    }
+    return { label: "Android", icon: "mobile" };
+  }
+  if (fam === "windows") {
+    return { label: "Windows", icon: "desktop" };
+  }
+  if (fam === "linux") {
+    return { label: "Linux", icon: "desktop" };
+  }
+  return { label: osFamily || "OS", icon: "desktop" };
 }
 
 function formatErr(err: unknown): string {
@@ -76,6 +108,7 @@ function formatErr(err: unknown): string {
 
 export function ReportsPage({
   storageStats,
+  latestAudit = null,
   canUseDesktopRuntime,
   autoExpandEvidence,
   osFamily,
@@ -86,16 +119,25 @@ export function ReportsPage({
   const [tab, setTab] = useState<ReportsTab>("history");
   const [history, setHistory] = useState<AuditSummary[]>([]);
   const [exportsLog, setExportsLog] = useState<ReportExportRecord[]>([]);
+  const [importedDevices, setImportedDevices] = useState<
+    ImportedDeviceSummary[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const [inspectedAudit, setInspectedAudit] = useState<AuditRun | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteDeviceId, setConfirmDeleteDeviceId] = useState<
+    string | null
+  >(null);
   const [exportMenuId, setExportMenuId] = useState<string | null>(null);
   const [exportLocale, setExportLocale] = useState<SupportedLocale>(locale);
   const [busyAuditId, setBusyAuditId] = useState<string | null>(null);
+  const [busyDeviceId, setBusyDeviceId] = useState<string | null>(null);
+  const [importingDevice, setImportingDevice] = useState(false);
   const [logsBusy, setLogsBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setExportLocale(locale);
@@ -121,12 +163,14 @@ export function ReportsPage({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [audits, exports] = await Promise.all([
+      const [audits, exports, devices] = await Promise.all([
         listAuditHistory(100),
         listReportExports(100),
+        listImportedDeviceReports(),
       ]);
       setHistory(audits);
       setExportsLog(exports);
+      setImportedDevices(devices);
       if (audits.length >= 2) {
         const newest = audits[0];
         const previous = audits[1];
@@ -373,6 +417,78 @@ export function ReportsPage({
     }
   }
 
+  async function handleImportDeviceFile(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !canUseDesktopRuntime) return;
+    setErrorMsg(null);
+    setExportNotice(null);
+    setImportingDevice(true);
+    try {
+      const rawJson = await file.text();
+      const imported = await importDeviceReportJson(rawJson, file.name);
+      setExportNotice(
+        `${t("deviceCenter.importSuccess")}: ${imported.hostname} (${imported.osName})`,
+      );
+      await loadReportsData();
+    } catch (err) {
+      const msg = formatErr(err);
+      void appendClientLog("WARN", "device-center", `Import failed: ${msg}`);
+      setErrorMsg(msg);
+    } finally {
+      setImportingDevice(false);
+    }
+  }
+
+  async function handleInspectDevice(reportId: string) {
+    setErrorMsg(null);
+    setBusyDeviceId(reportId);
+    try {
+      const full = await getImportedDeviceReport(reportId);
+      setInspectedAudit(full);
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    } finally {
+      setBusyDeviceId(null);
+    }
+  }
+
+  async function handleDeleteDevice(reportId: string) {
+    setErrorMsg(null);
+    setBusyDeviceId(reportId);
+    try {
+      await deleteImportedDeviceReport(reportId);
+      setConfirmDeleteDeviceId(null);
+      await loadReportsData();
+    } catch (err) {
+      setErrorMsg(formatErr(err));
+    } finally {
+      setBusyDeviceId(null);
+    }
+  }
+
+  const totalDevicesCount = (latestAudit ? 1 : 0) + importedDevices.length;
+  const deviceScores: number[] = [];
+  if (latestAudit?.score.score !== null && latestAudit?.score.score !== undefined) {
+    deviceScores.push(latestAudit.score.score);
+  }
+  for (const d of importedDevices) {
+    if (d.score !== null) deviceScores.push(d.score);
+  }
+  const averageDeviceScore =
+    deviceScores.length > 0
+      ? Math.round(
+          deviceScores.reduce((acc, s) => acc + s, 0) / deviceScores.length,
+        )
+      : null;
+  const totalDevicesCritHigh =
+    (latestAudit
+      ? latestAudit.score.criticalCount + latestAudit.score.highCount
+      : 0) +
+    importedDevices.reduce((acc, d) => acc + d.criticalCount + d.highCount, 0);
+
   return (
     <div className="flex flex-1 flex-col min-h-0">
       <SectionHeader
@@ -429,6 +545,12 @@ export function ReportsPage({
           onClick={() => setTab("history")}
           icon={<History className="h-3.5 w-3.5" />}
           label={`${t("reports.tabHistory")} (${history.length})`}
+        />
+        <TabButton
+          active={tab === "devices"}
+          onClick={() => setTab("devices")}
+          icon={<MonitorSmartphone className="h-3.5 w-3.5" />}
+          label={`${t("deviceCenter.tabTitle")} (${totalDevicesCount})`}
         />
         <TabButton
           active={tab === "compare"}
@@ -716,44 +838,361 @@ export function ReportsPage({
                     })}
                   </div>
                 )}
+              </div>
+            )}
 
-                {/* Historical Audit Snapshot Drawer */}
-                {inspectedAudit && (
-                  <div className="border-t-2 border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-border)] pb-3">
-                      <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
-                          {t("reports.inspectingAudit")}
-                        </div>
-                        <div className="mt-0.5 font-mono text-xs text-[var(--byakko-text-primary)]">
-                          {formatTimestamp(inspectedAudit.completedAt, locale)} ·{" "}
-                          {inspectedAudit.systemInfo.hostname} ·{" "}
-                          {inspectedAudit.score.score ?? "—"}/100 (
-                          {inspectedAudit.score.coveragePercent}%)
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setInspectedAudit(null)}
-                        className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        <span>{t("reports.closeInspect")}</span>
-                      </button>
+            {/* TAB 2: OFFLINE DEVICE CENTER */}
+            {tab === "devices" && (
+              <div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => void handleImportDeviceFile(e)}
+                />
+
+                {/* Top Action & Privacy Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-5 py-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--byakko-text-primary)]">
+                      {t("deviceCenter.headerTitle")}
                     </div>
-                    <div className="space-y-2.5">
-                      {sortFindingsByPriority(
-                        inspectedAudit.modules.flatMap((m) => m.findings),
-                      ).map((finding) => (
-                        <FindingCard
-                          key={finding.id}
-                          finding={finding}
-                          defaultExpanded={autoExpandEvidence}
-                        />
-                      ))}
+                    <div className="mt-0.5 text-[11.5px] text-[var(--byakko-text-secondary)]">
+                      {t("deviceCenter.headerSubtitle")}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={importingDevice || !canUseDesktopRuntime}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-[5px] bg-[var(--byakko-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>
+                      {importingDevice
+                        ? t("deviceCenter.importing")
+                        : t("deviceCenter.importButton")}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Multi-Device Summary Ribbon */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-[var(--byakko-border)] bg-[var(--byakko-surface)]">
+                  <div className="border-b sm:border-b-0 sm:border-r border-[var(--byakko-border)] px-5 py-3">
+                    <div className="text-[10.5px] uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                      {t("deviceCenter.devicesTracked")}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--byakko-text-primary)]">
+                      {totalDevicesCount}
+                    </div>
+                  </div>
+                  <div className="border-b sm:border-b-0 sm:border-r border-[var(--byakko-border)] px-5 py-3">
+                    <div className="text-[10.5px] uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                      {t("deviceCenter.averageScore")}
+                    </div>
+                    <div
+                      className={`mt-1 font-mono text-lg font-semibold tabular-nums ${scoreColorClass(
+                        averageDeviceScore,
+                      )}`}
+                    >
+                      {averageDeviceScore !== null
+                        ? `${averageDeviceScore}/100`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="px-5 py-3">
+                    <div className="text-[10.5px] uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                      {t("deviceCenter.totalPriorityIssues")}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[var(--byakko-error)]">
+                      {totalDevicesCritHigh}
+                    </div>
+                  </div>
+                </div>
+
+                {totalDevicesCount === 0 ? (
+                  <div className="p-6">
+                    <EmptyState
+                      icon={<MonitorSmartphone className="h-5 w-5" />}
+                      title={t("deviceCenter.emptyTitle")}
+                      description={t("deviceCenter.emptyDescription")}
+                    />
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--byakko-border)]">
+                    {/* Local Host Row */}
+                    {latestAudit && (() => {
+                      const meta = devicePlatformMeta(
+                        latestAudit.systemInfo.osFamily,
+                        latestAudit.systemInfo.osName,
+                      );
+                      return (
+                        <div
+                          className={`flex flex-col gap-2.5 px-4 sm:px-5 py-3.5 transition-colors ${
+                            inspectedAudit?.id === latestAudit.id
+                              ? "bg-[var(--byakko-accent-soft)] shadow-[inset_2px_0_0_var(--byakko-accent)]"
+                              : "hover:bg-[var(--byakko-surface-hover)]"
+                          }`}
+                        >
+                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+                              <span
+                                className={`w-10 sm:w-12 font-mono text-base font-semibold tabular-nums ${scoreColorClass(
+                                  latestAudit.score.score,
+                                )}`}
+                              >
+                                {latestAudit.score.score ?? "—"}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {meta.icon === "tv" ? (
+                                    <Tv className="h-3.5 w-3.5 text-[var(--byakko-accent)] shrink-0" />
+                                  ) : meta.icon === "mobile" ? (
+                                    <Smartphone className="h-3.5 w-3.5 text-[var(--byakko-accent)] shrink-0" />
+                                  ) : (
+                                    <Laptop className="h-3.5 w-3.5 text-[var(--byakko-accent)] shrink-0" />
+                                  )}
+                                  <span className="font-mono text-xs font-semibold text-[var(--byakko-text-primary)]">
+                                    {latestAudit.systemInfo.hostname}
+                                  </span>
+                                  <Badge tone="info">
+                                    {t("deviceCenter.thisDeviceBadge")}
+                                  </Badge>
+                                  <Badge tone="neutral">{meta.label}</Badge>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                                  <span>{latestAudit.systemInfo.osName}</span>
+                                  <span>·</span>
+                                  <span>{latestAudit.systemInfo.architecture}</span>
+                                  <span>·</span>
+                                  <span>
+                                    {formatTimestamp(
+                                      latestAudit.completedAt,
+                                      locale,
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {latestAudit.score.criticalCount +
+                                  latestAudit.score.highCount >
+                                  0 && (
+                                  <Badge tone="danger">
+                                    {latestAudit.score.criticalCount +
+                                      latestAudit.score.highCount}{" "}
+                                    {t("severity.critical")}
+                                  </Badge>
+                                )}
+                                {latestAudit.score.mediumCount +
+                                  latestAudit.score.lowCount >
+                                  0 && (
+                                  <Badge tone="warning">
+                                    {latestAudit.score.mediumCount +
+                                      latestAudit.score.lowCount}{" "}
+                                    {t("dashboard.warnings")}
+                                  </Badge>
+                                )}
+                                <Badge tone="success">
+                                  {latestAudit.score.passedCount}{" "}
+                                  {t("findings.goodLabel")}
+                                </Badge>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setInspectedAudit(latestAudit)}
+                                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>{t("reports.inspect")}</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Imported External Devices */}
+                    {importedDevices.map((dev) => {
+                      const meta = devicePlatformMeta(dev.osFamily, dev.osName);
+                      const isBusy = busyDeviceId === dev.id;
+                      const isConfirming = confirmDeleteDeviceId === dev.id;
+                      return (
+                        <div
+                          key={dev.id}
+                          className="flex flex-col gap-2.5 px-4 sm:px-5 py-3.5 hover:bg-[var(--byakko-surface-hover)] transition-colors"
+                        >
+                          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="flex flex-wrap items-center gap-3 sm:gap-4 min-w-0">
+                              <span
+                                className={`w-10 sm:w-12 font-mono text-base font-semibold tabular-nums ${scoreColorClass(
+                                  dev.score,
+                                )}`}
+                              >
+                                {dev.score ?? "—"}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {meta.icon === "tv" ? (
+                                    <Tv className="h-3.5 w-3.5 text-[var(--byakko-text-secondary)] shrink-0" />
+                                  ) : meta.icon === "mobile" ? (
+                                    <Smartphone className="h-3.5 w-3.5 text-[var(--byakko-text-secondary)] shrink-0" />
+                                  ) : (
+                                    <Laptop className="h-3.5 w-3.5 text-[var(--byakko-text-secondary)] shrink-0" />
+                                  )}
+                                  <span className="font-mono text-xs font-semibold text-[var(--byakko-text-primary)]">
+                                    {dev.hostname}
+                                  </span>
+                                  <Badge tone="neutral">{meta.label}</Badge>
+                                  <span className="font-mono text-[10.5px] text-[var(--byakko-text-muted)]">
+                                    v{dev.appVersion}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-[var(--byakko-text-muted)]">
+                                  <span>{dev.osName}</span>
+                                  <span>·</span>
+                                  <span>{dev.architecture}</span>
+                                  <span>·</span>
+                                  <span>
+                                    {t("dashboard.coverage")}:{" "}
+                                    {dev.coveragePercent}%
+                                  </span>
+                                  <span>·</span>
+                                  <span>
+                                    {formatTimestamp(
+                                      dev.auditCompletedAt,
+                                      locale,
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {dev.criticalCount + dev.highCount > 0 && (
+                                  <Badge tone="danger">
+                                    {dev.criticalCount + dev.highCount}{" "}
+                                    {t("severity.critical")}
+                                  </Badge>
+                                )}
+                                {dev.mediumCount + dev.lowCount > 0 && (
+                                  <Badge tone="warning">
+                                    {dev.mediumCount + dev.lowCount}{" "}
+                                    {t("dashboard.warnings")}
+                                  </Badge>
+                                )}
+                                <Badge tone="success">
+                                  {dev.passedCount} {t("findings.goodLabel")}
+                                </Badge>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleInspectDevice(dev.id)}
+                                className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-45 cursor-pointer"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>{t("reports.inspect")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                aria-expanded={isConfirming}
+                                aria-label={t("reports.delete")}
+                                onClick={() =>
+                                  setConfirmDeleteDeviceId((prev) =>
+                                    prev === dev.id ? null : dev.id,
+                                  )
+                                }
+                                className={`rounded-[4px] border p-1.5 transition-colors cursor-pointer ${
+                                  isConfirming
+                                    ? "border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] text-[var(--byakko-error)]"
+                                    : "border-transparent text-[var(--byakko-text-muted)] hover:border-[var(--byakko-error-border)] hover:bg-[var(--byakko-error-soft)] hover:text-[var(--byakko-error)]"
+                                }`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {isConfirming && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[5px] border border-[var(--byakko-error-border)] bg-[var(--byakko-error-soft)] px-3 py-2 text-xs">
+                              <span className="font-medium text-[var(--byakko-error)]">
+                                {t("deviceCenter.deleteConfirmPrompt")}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleDeleteDevice(dev.id)}
+                                  className="rounded-[4px] bg-[var(--byakko-error)] px-3 py-1 text-[11.5px] font-semibold text-white cursor-pointer"
+                                >
+                                  {t("reports.confirmDelete")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteDeviceId(null)}
+                                  className="rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-3 py-1 text-[11.5px] font-medium text-[var(--byakko-text-primary)] cursor-pointer"
+                                >
+                                  {t("reports.cancel")}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
+
+                {importedDevices.length === 0 && latestAudit && (
+                  <div className="border-t border-[var(--byakko-border)] px-5 py-4 text-xs text-[var(--byakko-text-secondary)]">
+                    {t("deviceCenter.importHint")}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Shared Read-Only Audit Snapshot Drawer (History & Device Center) */}
+            {(tab === "history" || tab === "devices") && inspectedAudit && (
+              <div className="border-t-2 border-[var(--byakko-border)] bg-[var(--byakko-bg)] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--byakko-border)] pb-3">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--byakko-text-muted)]">
+                      {t("reports.inspectingAudit")}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs text-[var(--byakko-text-primary)]">
+                      {formatTimestamp(inspectedAudit.completedAt, locale)} ·{" "}
+                      {inspectedAudit.systemInfo.hostname} (
+                      {inspectedAudit.systemInfo.osName}) ·{" "}
+                      {inspectedAudit.score.score ?? "—"}/100 (
+                      {inspectedAudit.score.coveragePercent}%)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInspectedAudit(null)}
+                    className="inline-flex items-center gap-1 rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-2.5 py-1 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{t("reports.closeInspect")}</span>
+                  </button>
+                </div>
+                <div className="space-y-2.5">
+                  {sortFindingsByPriority(
+                    inspectedAudit.modules.flatMap((m) => m.findings),
+                  ).map((finding) => (
+                    <FindingCard
+                      key={finding.id}
+                      finding={finding}
+                      defaultExpanded={autoExpandEvidence}
+                    />
+                  ))}
+                </div>
               </div>
             )}
 

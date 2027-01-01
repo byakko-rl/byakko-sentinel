@@ -2,8 +2,8 @@ use crate::engine::scoring::{apply_accepted_risks, calculate_score_with_profile}
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AcceptedRisk, AppPreferences, AuditRun, AuditSummary, Finding, FindingStatus,
-    ModuleExecutionStatus, ModuleId, ModuleResult, ReportExportRecord, ReportFormat,
-    ScoreBreakdown, Severity, StorageStats, SystemInfo,
+    ImportedDeviceSummary, ModuleExecutionStatus, ModuleId, ModuleResult, ReportExportRecord,
+    ReportFormat, ScoreBreakdown, Severity, StorageStats, SystemInfo,
 };
 use crate::storage::{migrations::LATEST_SCHEMA_VERSION, Database};
 use rusqlite::{params, OptionalExtension};
@@ -757,6 +757,374 @@ impl Database {
 
         Ok(Some(audit))
     }
+
+    /// Replaces a single module's execution result and findings inside an existing audit run,
+    /// updating the audit's completion timestamp, duration, and recalculated score/counters
+    /// without altering other modules or their persisted self-check metadata.
+    pub fn replace_audit_module(
+        &self,
+        audit: &AuditRun,
+        target_module: ModuleId,
+    ) -> AppResult<()> {
+        let score_json = serde_json::to_string(&audit.score)?;
+        let module_json = serde_json::to_string(&target_module)?;
+        let updated_module = audit
+            .modules
+            .iter()
+            .find(|m| m.module == target_module)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "Target module '{}' missing from updated audit run",
+                    target_module.as_str()
+                ))
+            })?;
+
+        self.with_conn(|conn| {
+            let tx = conn.transaction()?;
+
+            tx.execute(
+                "UPDATE audit_runs
+                 SET completed_at = ?1,
+                     duration_ms = ?2,
+                     score = ?3,
+                     coverage_percent = ?4,
+                     critical_count = ?5,
+                     high_count = ?6,
+                     medium_count = ?7,
+                     low_count = ?8,
+                     info_count = ?9,
+                     passed_count = ?10,
+                     inconclusive_count = ?11,
+                     score_json = ?12
+                 WHERE id = ?13",
+                params![
+                    audit.completed_at,
+                    audit.duration_ms as i64,
+                    audit.score.score.map(i64::from),
+                    i64::from(audit.score.coverage_percent),
+                    i64::from(audit.score.critical_count),
+                    i64::from(audit.score.high_count),
+                    i64::from(audit.score.medium_count),
+                    i64::from(audit.score.low_count),
+                    i64::from(audit.score.info_count),
+                    i64::from(audit.score.passed_count),
+                    i64::from(audit.score.inconclusive_count),
+                    score_json,
+                    audit.id,
+                ],
+            )?;
+
+            tx.execute(
+                "DELETE FROM findings WHERE audit_id = ?1 AND module = ?2",
+                params![audit.id, module_json],
+            )?;
+            tx.execute(
+                "DELETE FROM module_results WHERE audit_id = ?1 AND module = ?2",
+                params![audit.id, module_json],
+            )?;
+
+            let status_str = serde_json::to_string(&updated_module.status)?;
+            let limitations_json = serde_json::to_string(&updated_module.limitations)?;
+            tx.execute(
+                "INSERT INTO module_results (
+                    audit_id, module, status, duration_ms, summary, limitations_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    audit.id,
+                    module_json,
+                    status_str,
+                    updated_module.duration_ms as i64,
+                    updated_module.summary,
+                    limitations_json,
+                ],
+            )?;
+
+            for finding in &updated_module.findings {
+                let f_module = serde_json::to_string(&finding.module)?;
+                let f_severity = serde_json::to_string(&finding.severity)?;
+                let f_status = serde_json::to_string(&finding.status)?;
+                let params_json = serde_json::to_string(&finding.params)?;
+
+                tx.execute(
+                    "INSERT INTO findings (
+                        id, audit_id, rule_id, module, severity, status,
+                        title, description, technical_evidence, potential_impact,
+                        recommended_action, component, requires_elevation, params_json
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6,
+                        ?7, ?8, ?9, ?10,
+                        ?11, ?12, ?13, ?14
+                    )",
+                    params![
+                        finding.id,
+                        audit.id,
+                        finding.rule_id,
+                        f_module,
+                        f_severity,
+                        f_status,
+                        finding.title,
+                        finding.description,
+                        finding.technical_evidence,
+                        finding.potential_impact,
+                        finding.recommended_action,
+                        finding.component,
+                        if finding.requires_elevation { 1_i32 } else { 0_i32 },
+                        params_json,
+                    ],
+                )?;
+            }
+
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Validates and imports a standalone Byakko Sentinel JSON audit report from another
+    /// user device into local SQLite for offline multi-device overview (Device Center).
+    pub fn import_device_report_json(
+        &self,
+        raw_json: &str,
+        file_name: Option<&str>,
+    ) -> AppResult<ImportedDeviceSummary> {
+        const MAX_IMPORT_JSON_BYTES: usize = 10 * 1024 * 1024;
+        if raw_json.trim().is_empty() {
+            return Err(AppError::Validation(
+                "Imported JSON report is empty".to_string(),
+            ));
+        }
+        if raw_json.len() > MAX_IMPORT_JSON_BYTES {
+            return Err(AppError::Validation(
+                "Imported JSON report exceeds the 10 MB safety limit".to_string(),
+            ));
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct JsonReportEnvelopeInput {
+            #[serde(default)]
+            generator: Option<String>,
+            audit: AuditRun,
+        }
+
+        let trimmed = raw_json.trim();
+        let audit: AuditRun = if let Ok(env) = serde_json::from_str::<JsonReportEnvelopeInput>(trimmed) {
+            if let Some(ref gen) = env.generator {
+                if !gen.to_ascii_uppercase().contains("BYAKKO") {
+                    return Err(AppError::Validation(
+                        "JSON file was not generated by Byakko Sentinel".to_string(),
+                    ));
+                }
+            }
+            env.audit
+        } else {
+            serde_json::from_str::<AuditRun>(trimmed).map_err(|_| {
+                AppError::Validation(
+                    "Invalid Byakko Sentinel JSON report format".to_string(),
+                )
+            })?
+        };
+
+        if audit.id.trim().is_empty()
+            || audit.completed_at.trim().is_empty()
+            || audit.system_info.hostname.trim().is_empty()
+            || audit.system_info.os_family.trim().is_empty()
+        {
+            return Err(AppError::Validation(
+                "Imported JSON report is missing required device or audit metadata".to_string(),
+            ));
+        }
+        if audit.modules.len() > 32 {
+            return Err(AppError::Validation(
+                "Imported JSON report contains an invalid number of modules".to_string(),
+            ));
+        }
+
+        let sanitized_file_name = file_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(180).collect::<String>())
+            .unwrap_or_else(|| "imported-report.json".to_string());
+
+        let device_key = format!(
+            "{}|{}|{}",
+            audit.system_info.os_family.trim().to_ascii_lowercase(),
+            audit.system_info.hostname.trim().to_ascii_lowercase(),
+            audit.system_info.architecture.trim().to_ascii_lowercase(),
+        );
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+        let canonical_json = serde_json::to_string(&audit)?;
+
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO imported_device_reports (
+                    id, device_key, source_file_name, imported_at, audit_completed_at,
+                    hostname, os_family, os_name, architecture, app_version,
+                    score, coverage_percent, critical_count, high_count,
+                    medium_count, low_count, passed_count, inconclusive_count,
+                    audit_json
+                ) VALUES (
+                    ?1, ?2, ?3, ?4, ?5,
+                    ?6, ?7, ?8, ?9, ?10,
+                    ?11, ?12, ?13, ?14,
+                    ?15, ?16, ?17, ?18,
+                    ?19
+                )
+                ON CONFLICT(device_key) DO UPDATE SET
+                    source_file_name = excluded.source_file_name,
+                    imported_at = excluded.imported_at,
+                    audit_completed_at = excluded.audit_completed_at,
+                    hostname = excluded.hostname,
+                    os_family = excluded.os_family,
+                    os_name = excluded.os_name,
+                    architecture = excluded.architecture,
+                    app_version = excluded.app_version,
+                    score = excluded.score,
+                    coverage_percent = excluded.coverage_percent,
+                    critical_count = excluded.critical_count,
+                    high_count = excluded.high_count,
+                    medium_count = excluded.medium_count,
+                    low_count = excluded.low_count,
+                    passed_count = excluded.passed_count,
+                    inconclusive_count = excluded.inconclusive_count,
+                    audit_json = excluded.audit_json",
+                params![
+                    id,
+                    device_key,
+                    sanitized_file_name,
+                    now,
+                    audit.completed_at,
+                    audit.system_info.hostname,
+                    audit.system_info.os_family,
+                    audit.system_info.os_name,
+                    audit.system_info.architecture,
+                    audit.app_version,
+                    audit.score.score.map(i32::from),
+                    i32::from(audit.score.coverage_percent),
+                    audit.score.critical_count,
+                    audit.score.high_count,
+                    audit.score.medium_count,
+                    audit.score.low_count,
+                    audit.score.passed_count,
+                    audit.score.inconclusive_count,
+                    canonical_json,
+                ],
+            )?;
+
+            let saved = conn.query_row(
+                "SELECT id, source_file_name, imported_at, audit_completed_at,
+                        hostname, os_family, os_name, architecture, app_version,
+                        score, coverage_percent, critical_count, high_count,
+                        medium_count, low_count, passed_count, inconclusive_count
+                 FROM imported_device_reports
+                 WHERE device_key = ?1",
+                params![device_key],
+                |row| {
+                    let score_opt: Option<i32> = row.get(9)?;
+                    let coverage: i32 = row.get(10)?;
+                    Ok(ImportedDeviceSummary {
+                        id: row.get(0)?,
+                        source_file_name: row.get(1)?,
+                        imported_at: row.get(2)?,
+                        audit_completed_at: row.get(3)?,
+                        hostname: row.get(4)?,
+                        os_family: row.get(5)?,
+                        os_name: row.get(6)?,
+                        architecture: row.get(7)?,
+                        app_version: row.get(8)?,
+                        score: score_opt.map(|s| s.clamp(0, 100) as u8),
+                        coverage_percent: coverage.clamp(0, 100) as u8,
+                        critical_count: row.get(11)?,
+                        high_count: row.get(12)?,
+                        medium_count: row.get(13)?,
+                        low_count: row.get(14)?,
+                        passed_count: row.get(15)?,
+                        inconclusive_count: row.get(16)?,
+                    })
+                },
+            )?;
+            Ok(saved)
+        })
+    }
+
+    pub fn list_imported_device_reports(&self) -> AppResult<Vec<ImportedDeviceSummary>> {
+        self.with_conn(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT id, source_file_name, imported_at, audit_completed_at,
+                        hostname, os_family, os_name, architecture, app_version,
+                        score, coverage_percent, critical_count, high_count,
+                        medium_count, low_count, passed_count, inconclusive_count
+                 FROM imported_device_reports
+                 ORDER BY audit_completed_at DESC, imported_at DESC",
+            )?;
+
+            let rows = stmt.query_map([], |row| {
+                let score_opt: Option<i32> = row.get(9)?;
+                let coverage: i32 = row.get(10)?;
+                Ok(ImportedDeviceSummary {
+                    id: row.get(0)?,
+                    source_file_name: row.get(1)?,
+                    imported_at: row.get(2)?,
+                    audit_completed_at: row.get(3)?,
+                    hostname: row.get(4)?,
+                    os_family: row.get(5)?,
+                    os_name: row.get(6)?,
+                    architecture: row.get(7)?,
+                    app_version: row.get(8)?,
+                    score: score_opt.map(|s| s.clamp(0, 100) as u8),
+                    coverage_percent: coverage.clamp(0, 100) as u8,
+                    critical_count: row.get(11)?,
+                    high_count: row.get(12)?,
+                    medium_count: row.get(13)?,
+                    low_count: row.get(14)?,
+                    passed_count: row.get(15)?,
+                    inconclusive_count: row.get(16)?,
+                })
+            })?;
+
+            let mut list = Vec::new();
+            for r in rows {
+                list.push(r?);
+            }
+            Ok(list)
+        })
+    }
+
+    pub fn get_imported_device_report(&self, report_id: &str) -> AppResult<Option<AuditRun>> {
+        if report_id.trim().is_empty() {
+            return Err(AppError::Validation(
+                "report_id cannot be empty".to_string(),
+            ));
+        }
+        self.with_conn(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT audit_json FROM imported_device_reports WHERE id = ?1",
+                    params![report_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match raw {
+                Some(json_str) => Ok(Some(serde_json::from_str::<AuditRun>(&json_str)?)),
+                None => Ok(None),
+            }
+        })
+    }
+
+    pub fn delete_imported_device_report(&self, report_id: &str) -> AppResult<bool> {
+        if report_id.trim().is_empty() {
+            return Err(AppError::Validation(
+                "report_id cannot be empty".to_string(),
+            ));
+        }
+        self.with_conn(|conn| {
+            let deleted = conn.execute(
+                "DELETE FROM imported_device_reports WHERE id = ?1",
+                params![report_id],
+            )?;
+            Ok(deleted > 0)
+        })
+    }
 }
 
 pub fn validate_preferences(prefs: &AppPreferences) -> AppResult<()> {
@@ -1030,5 +1398,242 @@ mod tests {
             .remove_accepted_risk("FIREWALL_UFW_DISABLED", "ufw")
             .expect("remove risk"));
         assert!(db.list_accepted_risks().expect("list empty").is_empty());
+    }
+
+    #[test]
+    fn replaces_single_module_and_preserves_other_modules() {
+        let (_dir, db) = test_db();
+        let initial = AuditRun {
+            id: "audit-recheck-1".to_string(),
+            started_at: "2026-12-30T10:00:00Z".to_string(),
+            completed_at: "2026-12-30T10:00:02Z".to_string(),
+            duration_ms: 200,
+            app_version: "0.7.1".to_string(),
+            system_info: SystemInfo {
+                os_family: "linux".to_string(),
+                os_name: "Ubuntu 26.04.1 LTS".to_string(),
+                os_version: "26.04".to_string(),
+                kernel_version: "7.0.0".to_string(),
+                architecture: "x86_64".to_string(),
+                hostname: "workstation".to_string(),
+                current_user: "user".to_string(),
+                is_privileged: false,
+                supported_for_audit: true,
+            },
+            score: ScoreBreakdown {
+                score: Some(80),
+                max_score: 100,
+                coverage_percent: 100,
+                critical_count: 0,
+                high_count: 1,
+                medium_count: 0,
+                low_count: 0,
+                info_count: 0,
+                passed_count: 1,
+                inconclusive_count: 0,
+                accepted_count: 0,
+            },
+            modules: vec![
+                ModuleResult {
+                    module: ModuleId::Firewall,
+                    status: ModuleExecutionStatus::Completed,
+                    duration_ms: 50,
+                    summary: "UFW disabled".to_string(),
+                    limitations: vec![],
+                    findings: vec![Finding {
+                        id: "f-fw-old".to_string(),
+                        rule_id: "FIREWALL_UFW_DISABLED".to_string(),
+                        module: ModuleId::Firewall,
+                        severity: Severity::High,
+                        status: FindingStatus::Fail,
+                        title: "UFW disabled".to_string(),
+                        description: "Disabled".to_string(),
+                        technical_evidence: "inactive".to_string(),
+                        potential_impact: "Exposed".to_string(),
+                        recommended_action: "Enable".to_string(),
+                        component: "ufw".to_string(),
+                        requires_elevation: false,
+                        params: json!({}),
+                    }],
+                },
+                ModuleResult {
+                    module: ModuleId::Ssh,
+                    status: ModuleExecutionStatus::Completed,
+                    duration_ms: 30,
+                    summary: "SSH ok".to_string(),
+                    limitations: vec![],
+                    findings: vec![Finding {
+                        id: "f-ssh-keep".to_string(),
+                        rule_id: "SSH_NOT_INSTALLED".to_string(),
+                        module: ModuleId::Ssh,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "SSH not installed".to_string(),
+                        description: "OK".to_string(),
+                        technical_evidence: "none".to_string(),
+                        potential_impact: "None".to_string(),
+                        recommended_action: "None".to_string(),
+                        component: "sshd".to_string(),
+                        requires_elevation: false,
+                        params: json!({"manualSelfCheck": {"optionId": "safe"}}),
+                    }],
+                },
+            ],
+        };
+
+        db.save_audit_run(&initial).expect("save initial");
+
+        let mut updated = initial.clone();
+        updated.completed_at = "2026-12-30T10:05:00Z".to_string();
+        updated.modules[0] = ModuleResult {
+            module: ModuleId::Firewall,
+            status: ModuleExecutionStatus::Completed,
+            duration_ms: 40,
+            summary: "UFW active".to_string(),
+            limitations: vec![],
+            findings: vec![Finding {
+                id: "f-fw-new".to_string(),
+                rule_id: "FIREWALL_UFW_ACTIVE".to_string(),
+                module: ModuleId::Firewall,
+                severity: Severity::Informational,
+                status: FindingStatus::Pass,
+                title: "UFW active".to_string(),
+                description: "Enabled".to_string(),
+                technical_evidence: "active".to_string(),
+                potential_impact: "None".to_string(),
+                recommended_action: "None".to_string(),
+                component: "ufw".to_string(),
+                requires_elevation: false,
+                params: json!({}),
+            }],
+        };
+        updated.score = calculate_score_with_profile(&updated.modules, "home");
+
+        db.replace_audit_module(&updated, ModuleId::Firewall)
+            .expect("replace firewall module");
+
+        let reloaded = db
+            .get_audit_run("audit-recheck-1")
+            .expect("reload")
+            .expect("exists");
+        assert_eq!(reloaded.completed_at, "2026-12-30T10:05:00Z");
+        assert_eq!(reloaded.score.score, Some(100));
+        assert_eq!(reloaded.score.high_count, 0);
+        assert_eq!(reloaded.score.passed_count, 2);
+        let fw = reloaded
+            .modules
+            .iter()
+            .find(|m| m.module == ModuleId::Firewall)
+            .expect("firewall module");
+        assert_eq!(fw.findings.len(), 1);
+        assert_eq!(fw.findings[0].id, "f-fw-new");
+        let ssh = reloaded
+            .modules
+            .iter()
+            .find(|m| m.module == ModuleId::Ssh)
+            .expect("ssh module");
+        assert_eq!(ssh.findings[0].params["manualSelfCheck"]["optionId"], "safe");
+    }
+
+    #[test]
+    fn imports_upserts_inspects_and_deletes_device_center_reports() {
+        let (_dir, db) = test_db();
+        let envelope = json!({
+            "schemaVersion": "1.0",
+            "generator": "BYAKKO SENTINEL",
+            "language": "ru",
+            "exportedAt": "2027-01-01T12:00:00Z",
+            "audit": {
+                "id": "ext-audit-1",
+                "startedAt": "2027-01-01T11:59:50Z",
+                "completedAt": "2027-01-01T12:00:00Z",
+                "durationMs": 950,
+                "appVersion": "0.7.0",
+                "systemInfo": {
+                    "osFamily": "windows",
+                    "osName": "Windows 11 Pro",
+                    "osVersion": "23H2",
+                    "kernelVersion": "10.0.22631",
+                    "architecture": "x86_64",
+                    "hostname": "GAMING-PC",
+                    "currentUser": "alex",
+                    "isPrivileged": false,
+                    "supportedForAudit": true
+                },
+                "score": {
+                    "score": 88,
+                    "maxScore": 100,
+                    "coveragePercent": 92,
+                    "criticalCount": 0,
+                    "highCount": 1,
+                    "mediumCount": 1,
+                    "lowCount": 0,
+                    "infoCount": 0,
+                    "passedCount": 10,
+                    "inconclusiveCount": 1
+                },
+                "modules": [
+                    {
+                        "module": "firewall",
+                        "moduleName": "Брандмауэр",
+                        "status": "completed",
+                        "statusLabel": "Выполнен",
+                        "durationMs": 120,
+                        "summary": "Firewall OK",
+                        "limitations": [],
+                        "findings": []
+                    }
+                ]
+            }
+        });
+
+        let summary = db
+            .import_device_report_json(&envelope.to_string(), Some("gaming-pc.json"))
+            .expect("import valid report");
+        assert_eq!(summary.hostname, "GAMING-PC");
+        assert_eq!(summary.os_family, "windows");
+        assert_eq!(summary.score, Some(88));
+        assert_eq!(summary.source_file_name, "gaming-pc.json");
+
+        // Re-importing the same device updates the snapshot in place (no duplicate)
+        let mut updated_env = envelope.clone();
+        updated_env["audit"]["score"]["score"] = json!(96);
+        updated_env["audit"]["completedAt"] = json!("2027-01-01T15:00:00Z");
+        let updated_summary = db
+            .import_device_report_json(&updated_env.to_string(), Some("gaming-pc-v2.json"))
+            .expect("upsert same device");
+        assert_eq!(updated_summary.id, summary.id);
+        assert_eq!(updated_summary.score, Some(96));
+
+        let listed = db.list_imported_device_reports().expect("list devices");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].score, Some(96));
+
+        let loaded = db
+            .get_imported_device_report(&summary.id)
+            .expect("get report")
+            .expect("report exists");
+        assert_eq!(loaded.system_info.hostname, "GAMING-PC");
+        assert_eq!(loaded.score.score, Some(96));
+
+        assert!(db
+            .delete_imported_device_report(&summary.id)
+            .expect("delete report"));
+        assert!(db
+            .list_imported_device_reports()
+            .expect("list empty")
+            .is_empty());
+
+        // Reject invalid payloads
+        assert!(db.import_device_report_json("", None).is_err());
+        assert!(db.import_device_report_json("{\"hello\":\"world\"}", None).is_err());
+        let wrong_gen = json!({
+            "schemaVersion": "1.0",
+            "generator": "OTHER TOOL",
+            "audit": envelope["audit"]
+        });
+        assert!(db
+            .import_device_report_json(&wrong_gen.to_string(), None)
+            .is_err());
     }
 }

@@ -199,6 +199,8 @@
     "acceptedBadge": "Риск принят",
     "acceptRiskButton": "Я принимаю риски",
     "revokeRiskButton": "Вернуть в оценку",
+    "recheckModuleButton": "Перепроверить модуль",
+    "recheckingModule": "Перепроверка модуля...",
     "acceptRiskPlaceholder": "Причина (необязательно, напр. «нужен SSH» или «рабочий инструмент»)...",
     "acceptRiskSave": "Подтвердить",
     "acceptRiskCancel": "Отмена",
@@ -254,6 +256,22 @@
     "noResolvedFindings": "Между этими двумя аудитами не было устранённых находок.",
     "emptyExportsTitle": "Экспортированных отчётов пока нет",
     "emptyExportsDescription": "Экспортируйте любой аудит из вкладки «История аудитов» в формат JSON или автономный HTML. Метаданные экспортов сохраняются локально в SQLite."
+  },
+  "deviceCenter": {
+    "tabTitle": "Центр устройств",
+    "headerTitle": "Офлайн-центр устройств",
+    "headerSubtitle": "Импортируйте JSON-отчёты со своих других ПК, смартфонов или Android TV, чтобы видеть общую картину безопасности локально (без облака и аккаунтов).",
+    "importButton": "Импортировать JSON-отчёт",
+    "importing": "Импорт...",
+    "importSuccess": "Отчёт устройства импортирован",
+    "devicesTracked": "Устройств в списке",
+    "averageScore": "Средняя оценка",
+    "totalPriorityIssues": "Критичных и высоких",
+    "thisDeviceBadge": "Это устройство",
+    "emptyTitle": "В центре устройств пока пусто",
+    "emptyDescription": "Запустите аудит на этом устройстве или импортируйте JSON-отчёт Byakko Sentinel с другого ПК, телефона или Android TV.",
+    "importHint": "Совет: выгрузите JSON-отчёт на ПК с Windows/Linux, смартфоне или Android TV и импортируйте его сюда, чтобы отслеживать все устройства офлайн.",
+    "deleteConfirmPrompt": "Удалить этот импортированный снимок устройства из Центра устройств?"
   },
   "settings": {
     "title": "Настройки",

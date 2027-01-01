@@ -254,3 +254,25 @@ pub struct ReportExportRecord {
     pub exported_at: String,
     pub size_bytes: u64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedDeviceSummary {
+    pub id: String,
+    pub source_file_name: String,
+    pub imported_at: String,
+    pub audit_completed_at: String,
+    pub hostname: String,
+    pub os_family: String,
+    pub os_name: String,
+    pub architecture: String,
+    pub app_version: String,
+    pub score: Option<u8>,
+    pub coverage_percent: u8,
+    pub critical_count: u32,
+    pub high_count: u32,
+    pub medium_count: u32,
+    pub low_count: u32,
+    pub passed_count: u32,
+    pub inconclusive_count: u32,
+}

@@ -199,6 +199,8 @@
     "acceptedBadge": "Accepted risk",
     "acceptRiskButton": "I accept the risk",
     "revokeRiskButton": "Restore to score",
+    "recheckModuleButton": "Re-check module",
+    "recheckingModule": "Re-checking module...",
     "acceptRiskPlaceholder": "Optional reason (e.g. intentional SSH or dev tool)...",
     "acceptRiskSave": "Confirm",
     "acceptRiskCancel": "Cancel",
@@ -254,6 +256,22 @@
     "noResolvedFindings": "No findings were resolved between these two audits.",
     "emptyExportsTitle": "No exported reports yet",
     "emptyExportsDescription": "Export any audit from the Audit History tab to JSON or standalone HTML. Export metadata is logged locally in SQLite."
+  },
+  "deviceCenter": {
+    "tabTitle": "Device Center",
+    "headerTitle": "Offline Device Center",
+    "headerSubtitle": "Import JSON reports exported from your other PCs, phones, or Android TV to review all devices in one offline place (no cloud or accounts).",
+    "importButton": "Import JSON Report",
+    "importing": "Importing...",
+    "importSuccess": "Imported device report",
+    "devicesTracked": "Devices Tracked",
+    "averageScore": "Average Score",
+    "totalPriorityIssues": "Critical & High Issues",
+    "thisDeviceBadge": "This device",
+    "emptyTitle": "No devices in Device Center yet",
+    "emptyDescription": "Run an audit on this device or import a Byakko Sentinel JSON report from another computer, phone, or Android TV.",
+    "importHint": "Tip: export a JSON report on your Windows PC, Linux workstation, Android phone, or Android TV and import it here to track all devices offline.",
+    "deleteConfirmPrompt": "Remove this imported device snapshot from Device Center?"
   },
   "settings": {
     "title": "Settings",

@@ -7,6 +7,7 @@ import {
   KeyRound,
   Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Shield,
   ShieldOff,
@@ -14,8 +15,10 @@ import {
 } from "lucide-react";
 import {
   acceptFindingRisk,
+  appendClientLog,
   isTauriRuntime,
   openAndroidSystemSettings,
+  recheckSingleModule,
   revokeFindingRisk,
 } from "@/shared/api/sentinelApi";
 import { useI18n } from "@/shared/i18n";
@@ -139,6 +142,7 @@ export function DashboardPage({
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [acceptReason, setAcceptReason] = useState("");
   const [riskBusy, setRiskBusy] = useState(false);
+  const [recheckingModule, setRecheckingModule] = useState<ModuleId | null>(null);
   const [optimisticSelfChecks, setOptimisticSelfChecks] = useState<
     Record<string, string>
   >({});
@@ -299,6 +303,30 @@ export function DashboardPage({
       if (updated) onAuditUpdated?.(updated);
     } finally {
       setRiskBusy(false);
+    }
+  }
+
+  async function handleRecheckModule(finding: Finding) {
+    if (!isTauriRuntime() || recheckingModule !== null || runningAudit) return;
+    setRecheckingModule(finding.module);
+    try {
+      const updated = await recheckSingleModule(latestAudit?.id, finding.module);
+      onAuditUpdated?.(updated);
+      const refreshedMod = updated.modules.find((m) => m.module === finding.module);
+      const matching = refreshedMod?.findings.find(
+        (f) => f.ruleId === finding.ruleId && f.component === finding.component,
+      );
+      if (matching) {
+        setSelectedId(matching.id);
+      }
+    } catch (err) {
+      void appendClientLog(
+        "ERROR",
+        "dashboard",
+        `recheckSingleModule(${finding.module}) failed: ${String(err)}`,
+      );
+    } finally {
+      setRecheckingModule(null);
     }
   }
 
@@ -869,81 +897,108 @@ export function DashboardPage({
                     <InlineCodeText text={selectedLocalized.title} />
                   </h2>
 
-                  {isTauriRuntime() &&
-                    (selectedFinding.status === "fail" ||
-                      selectedFinding.status === "warn") && (
-                      <div className="mt-1">
-                        {selectedAcceptedRisk ? (
-                          <div className="space-y-2">
-                            {selectedAcceptedRisk.reason && (
-                              <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--byakko-text-secondary)]">
-                                <span className="font-semibold text-[var(--byakko-text-muted)]">
-                                  {t("findings.acceptedReasonLabel")}:{" "}
-                                </span>
-                                {selectedAcceptedRisk.reason}
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              disabled={riskBusy}
-                              onClick={() =>
-                                void handleRevokeSelected(selectedFinding)
-                              }
-                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-50 cursor-pointer"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              <span>{t("findings.revokeRiskButton")}</span>
-                            </button>
-                          </div>
-                        ) : acceptOpen ? (
-                          <div className="space-y-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-2.5">
-                            <input
-                              type="text"
-                              maxLength={500}
-                              value={acceptReason}
-                              onChange={(e) => setAcceptReason(e.target.value)}
-                              placeholder={t("findings.acceptRiskPlaceholder")}
-                              className="w-full rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] focus:border-[var(--byakko-accent)] focus:outline-none"
-                            />
-                            <div className="flex items-center gap-2">
+                  {isTauriRuntime() && (
+                    <div className="mt-1 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          recheckingModule !== null ||
+                          runningAudit ||
+                          !canRunAudit
+                        }
+                        onClick={() => void handleRecheckModule(selectedFinding)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:border-[var(--byakko-accent)] hover:bg-[var(--byakko-accent-soft)] disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 text-[var(--byakko-accent)] ${
+                            recheckingModule === selectedFinding.module
+                              ? "animate-spin"
+                              : ""
+                          }`}
+                        />
+                        <span>
+                          {recheckingModule === selectedFinding.module
+                            ? t("findings.recheckingModule")
+                            : t("findings.recheckModuleButton")}
+                        </span>
+                      </button>
+
+                      {(selectedFinding.status === "fail" ||
+                        selectedFinding.status === "warn") && (
+                        <div>
+                          {selectedAcceptedRisk ? (
+                            <div className="space-y-2">
+                              {selectedAcceptedRisk.reason && (
+                                <div className="rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--byakko-text-secondary)]">
+                                  <span className="font-semibold text-[var(--byakko-text-muted)]">
+                                    {t("findings.acceptedReasonLabel")}:{" "}
+                                  </span>
+                                  {selectedAcceptedRisk.reason}
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 disabled={riskBusy}
                                 onClick={() =>
-                                  void handleConfirmAcceptSelected(
-                                    selectedFinding,
-                                  )
+                                  void handleRevokeSelected(selectedFinding)
                                 }
-                                className="flex-1 rounded-[4px] bg-[var(--byakko-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-50 cursor-pointer"
+                                className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:bg-[var(--byakko-surface-hover)] disabled:opacity-50 cursor-pointer"
                               >
-                                {t("findings.acceptRiskSave")}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={riskBusy}
-                                onClick={() => {
-                                  setAcceptOpen(false);
-                                  setAcceptReason("");
-                                }}
-                                className="rounded-[4px] border border-[var(--byakko-border)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
-                              >
-                                {t("findings.acceptRiskCancel")}
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                <span>{t("findings.revokeRiskButton")}</span>
                               </button>
                             </div>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={riskBusy}
-                            onClick={() => setAcceptOpen(true)}
-                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:border-[var(--byakko-accent)] hover:bg-[var(--byakko-accent-soft)] disabled:opacity-50 transition-colors cursor-pointer"
-                          >
-                            <ShieldOff className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
-                            <span>{t("findings.acceptRiskButton")}</span>
-                          </button>
-                        )}
-                      </div>
-                    )}
+                          ) : acceptOpen ? (
+                            <div className="space-y-2 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface)] p-2.5">
+                              <input
+                                type="text"
+                                maxLength={500}
+                                value={acceptReason}
+                                onChange={(e) => setAcceptReason(e.target.value)}
+                                placeholder={t("findings.acceptRiskPlaceholder")}
+                                className="w-full rounded-[4px] border border-[var(--byakko-border)] bg-[var(--byakko-bg)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-primary)] placeholder:text-[var(--byakko-text-muted)] focus:border-[var(--byakko-accent)] focus:outline-none"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={riskBusy}
+                                  onClick={() =>
+                                    void handleConfirmAcceptSelected(
+                                      selectedFinding,
+                                    )
+                                  }
+                                  className="flex-1 rounded-[4px] bg-[var(--byakko-accent)] px-2.5 py-1.5 text-xs font-semibold text-[var(--byakko-accent-fg)] hover:bg-[var(--byakko-accent-hover)] disabled:opacity-50 cursor-pointer"
+                                >
+                                  {t("findings.acceptRiskSave")}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={riskBusy}
+                                  onClick={() => {
+                                    setAcceptOpen(false);
+                                    setAcceptReason("");
+                                  }}
+                                  className="rounded-[4px] border border-[var(--byakko-border)] px-2.5 py-1.5 text-xs text-[var(--byakko-text-secondary)] hover:text-[var(--byakko-text-primary)] cursor-pointer"
+                                >
+                                  {t("findings.acceptRiskCancel")}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={riskBusy}
+                              onClick={() => setAcceptOpen(true)}
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-[var(--byakko-border)] bg-[var(--byakko-surface-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--byakko-text-primary)] hover:border-[var(--byakko-accent)] hover:bg-[var(--byakko-accent-soft)] disabled:opacity-50 transition-colors cursor-pointer"
+                            >
+                              <ShieldOff className="h-3.5 w-3.5 text-[var(--byakko-accent)]" />
+                              <span>{t("findings.acceptRiskButton")}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Uniform Block 1: Description */}

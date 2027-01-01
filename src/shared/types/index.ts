@@ -176,6 +176,26 @@ export interface ReportExportRecord {
   sizeBytes: number;
 }
 
+export interface ImportedDeviceSummary {
+  id: string;
+  sourceFileName: string;
+  importedAt: string;
+  auditCompletedAt: string;
+  hostname: string;
+  osFamily: string;
+  osName: string;
+  architecture: string;
+  appVersion: string;
+  score: number | null;
+  coveragePercent: number;
+  criticalCount: number;
+  highCount: number;
+  mediumCount: number;
+  lowCount: number;
+  passedCount: number;
+  inconclusiveCount: number;
+}
+
 export interface AuditComparison {
   baseAuditId: string;
   targetAuditId: string;

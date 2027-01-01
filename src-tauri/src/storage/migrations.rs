@@ -1,7 +1,7 @@
 use crate::error::AppResult;
 use rusqlite::Connection;
 
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
     conn.execute_batch(
@@ -142,6 +142,45 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<()> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![2_u32, now],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS imported_device_reports (
+                id TEXT PRIMARY KEY,
+                device_key TEXT NOT NULL UNIQUE,
+                source_file_name TEXT NOT NULL,
+                imported_at TEXT NOT NULL,
+                audit_completed_at TEXT NOT NULL,
+                hostname TEXT NOT NULL,
+                os_family TEXT NOT NULL,
+                os_name TEXT NOT NULL,
+                architecture TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                score INTEGER,
+                coverage_percent INTEGER NOT NULL,
+                critical_count INTEGER NOT NULL,
+                high_count INTEGER NOT NULL,
+                medium_count INTEGER NOT NULL,
+                low_count INTEGER NOT NULL,
+                passed_count INTEGER NOT NULL,
+                inconclusive_count INTEGER NOT NULL,
+                audit_json TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_imported_device_reports_imported_at
+                ON imported_device_reports(imported_at DESC);
+            ",
+        )?;
+
+        let now = chrono::Utc::now().to_rfc3339();
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            rusqlite::params![3_u32, now],
         )?;
         tx.commit()?;
     }

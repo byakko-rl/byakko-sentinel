@@ -9,6 +9,7 @@ import type {
   AuditComparison,
   AuditRun,
   AuditSummary,
+  ImportedDeviceSummary,
   ModuleId,
   PrivilegedAuditPlan,
   ReportExportRecord,
@@ -444,4 +445,43 @@ export async function revokeFindingRisk(
 
 export async function recalculateLatestAudit(): Promise<AuditRun | null> {
   return invoke<AuditRun | null>("recalculate_latest_audit");
+}
+
+export async function recheckSingleModule(
+  auditId: string | undefined,
+  module: ModuleId,
+): Promise<AuditRun> {
+  refreshAndroidTelemetry();
+  return invoke<AuditRun>("recheck_single_module", {
+    auditId: auditId ?? null,
+    module,
+  });
+}
+
+export async function importDeviceReportJson(
+  rawJson: string,
+  fileName?: string,
+): Promise<ImportedDeviceSummary> {
+  return invoke<ImportedDeviceSummary>("import_device_report_json", {
+    rawJson,
+    fileName: fileName ?? null,
+  });
+}
+
+export async function listImportedDeviceReports(): Promise<
+  ImportedDeviceSummary[]
+> {
+  return invoke<ImportedDeviceSummary[]>("list_imported_device_reports");
+}
+
+export async function getImportedDeviceReport(
+  reportId: string,
+): Promise<AuditRun | null> {
+  return invoke<AuditRun | null>("get_imported_device_report", { reportId });
+}
+
+export async function deleteImportedDeviceReport(
+  reportId: string,
+): Promise<boolean> {
+  return invoke<boolean>("delete_imported_device_report", { reportId });
 }

@@ -180,6 +180,7 @@ function AppContent({
           {section === "reports" && (
             <ReportsPage
               storageStats={storageStats}
+              latestAudit={latestAudit}
               canUseDesktopRuntime={canRunAudit}
               autoExpandEvidence={preferences.autoExpandEvidence}
               osFamily={osFamily}
@@ -190,7 +191,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.7.0"}
+              appVersion={appInfo?.version ?? "0.7.1"}
               osFamily={osFamily}
               isTv={isTv}
               canUseDesktopRuntime={canRunAudit}
