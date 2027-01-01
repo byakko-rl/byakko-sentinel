@@ -2,6 +2,22 @@
 
 All notable changes to Byakko Sentinel are documented in this file.
 
+## [0.7.0] - 2027-01-01
+
+### Deep Cross-Platform Security Engine Upgrade (22 New Read-Only Rules)
+- **Android & Android TV** *(zero new manifest permissions)*:
+  - **Notification Listeners (2FA / SMS visibility)**: audits third-party apps granted `enabled_notification_listeners` access, separating system packages from third-party apps, with direct settings deep-link.
+  - **Unknown APK Installers (`REQUEST_INSTALL_PACKAGES`)**: detects third-party apps (excluding trusted stores and Byakko Sentinel itself) allowed to install arbitrary APKs via `AppOpsManager`.
+  - **Screen Overlay Apps (`SYSTEM_ALERT_WINDOW`)**: identifies third-party apps allowed to draw over other apps (tapjacking / phishing overlay risk) with direct overlay settings deep-link.
+- **Windows 10 / 11**:
+  - **Ransomware Protection (Controlled Folder Access)**: checks Defender Controlled Folder Access posture (`Enabled`, `Audit`, or `Off`), automatically suppressing false alarms when a third-party antivirus manages protection via `SecurityCenter2`.
+  - **WinRM / PowerShell Remoting & DNS-over-HTTPS (DoH)**: detects active WinRM listeners (`5985` HTTP / `5986` HTTPS) and checks Windows DNS-over-HTTPS configuration.
+  - **SSH Private Key ACL Hygiene (`%USERPROFILE%\.ssh`)**: inspects private key ACLs for overly broad identities (`Everyone`, `BUILTIN\Users`, `Authenticated Users`) and provides exact `icacls` remediation commands.
+- **Linux (Ubuntu / Debian, Fedora / RHEL, Arch / Manjaro, openSUSE)**:
+  - **SSH & GPG Private Key Hygiene (`~/.ssh`, `~/.gnupg`)**: verifies restrictive `0700`/`0600` permissions on key directories and private keys.
+  - **DNS-over-TLS (`systemd-resolved`)**: parses `/etc/systemd/resolved.conf` and sorted drop-in configs to report `yes`, `opportunistic`, or disabled DoT posture.
+  - **Cron & User Systemd Timer Audit**: read-only inspection of system crontabs and user systemd timers for suspicious persistence patterns (`curl|sh`, `wget|sh`, `/tmp` or `/dev/shm` execution, base64 pipes).
+
 ## [0.6.4] - 2026-12-31
 
 ### Privacy-Preserving Feedback & Support Link in Settings

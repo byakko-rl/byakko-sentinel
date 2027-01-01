@@ -182,44 +182,6 @@ impl AuditCheck for PermissionsAudit {
             }
         }
 
-        // Also check ~/.ssh directory & private key permissions if present
-        if let Ok(home) = env::var("HOME") {
-            let ssh_dir = PathBuf::from(home).join(".ssh");
-            if ssh_dir.is_dir() {
-                if let Ok(meta) = fs::metadata(&ssh_dir) {
-                    let mode = meta.permissions().mode() & 0o777;
-                    perm_evidence.push(format!("{}: mode {mode:04o}", ssh_dir.display()));
-                    if (mode & 0o077) != 0 {
-                        perm_issues.push(format!(
-                            "{} has mode {mode:04o} (expected 0700)",
-                            ssh_dir.display()
-                        ));
-                    }
-                }
-                if let Ok(entries) = fs::read_dir(&ssh_dir) {
-                    for entry in entries.flatten() {
-                        let p = entry.path();
-                        if !p.is_file() {
-                            continue;
-                        }
-                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if name.starts_with("id_") && !name.ends_with(".pub") {
-                            if let Ok(meta) = fs::metadata(&p) {
-                                let mode = meta.permissions().mode() & 0o777;
-                                perm_evidence.push(format!("{}: mode {mode:04o}", p.display()));
-                                if (mode & 0o077) != 0 {
-                                    perm_issues.push(format!(
-                                        "Private key {} has mode {mode:04o} (expected 0600)",
-                                        p.display()
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         if !perm_issues.is_empty() {
             findings.push(Finding {
                 id: Uuid::new_v4().to_string(),
@@ -235,7 +197,7 @@ impl AuditCheck for PermissionsAudit {
                     perm_evidence.join("\n")
                 ),
                 potential_impact: "Unauthorized local users may be able to read private keys or tamper with authentication configuration.".to_string(),
-                recommended_action: "Tighten file modes (e.g., `chmod 700 ~/.ssh`, `chmod 600 ~/.ssh/id_*`, `chmod 640 /etc/shadow`, `chmod 440 /etc/sudoers`).".to_string(),
+                recommended_action: "Tighten file modes (e.g., `chmod 640 /etc/shadow`, `chmod 440 /etc/sudoers`).".to_string(),
                 component: "filesystem-permissions".to_string(),
                 requires_elevation: false,
                 params: json!({ "issues": perm_issues }),
@@ -247,7 +209,7 @@ impl AuditCheck for PermissionsAudit {
                 module: ModuleId::Permissions,
                 severity: Severity::Informational,
                 status: FindingStatus::Pass,
-                title: "Sensitive system and SSH file permissions are properly restricted".to_string(),
+                title: "Sensitive system file permissions are properly restricted".to_string(),
                 description: "Inspected authentication and privilege files have safe mode bits.".to_string(),
                 technical_evidence: perm_evidence.join("\n"),
                 potential_impact: "Protects credentials and privilege configuration from unauthorized local access.".to_string(),
@@ -256,6 +218,57 @@ impl AuditCheck for PermissionsAudit {
                 requires_elevation: false,
                 params: json!({}),
             });
+        }
+
+        // 4b. SSH & GPG private key hygiene (~/.ssh and ~/.gnupg)
+        if let Ok(home) = env::var("HOME") {
+            let key_entries = collect_ssh_gpg_permission_entries(Path::new(&home));
+            if !key_entries.is_empty() {
+                let (broad_paths, checked_lines) = evaluate_ssh_gpg_permissions(&key_entries);
+                if !broad_paths.is_empty() {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "LINUX_SSH_GPG_KEY_PERMISSIONS_BROAD".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::High,
+                        status: FindingStatus::Fail,
+                        title: format!(
+                            "Overly broad permissions on {} SSH/GPG key path(s)",
+                            broad_paths.len()
+                        ),
+                        description: "One or more SSH or GPG directories or private key files grant group or world permissions (mode bits in 0077 are set).".to_string(),
+                        technical_evidence: format!(
+                            "Overly broad paths:\n{}\n\nAll inspected SSH/GPG paths:\n{}",
+                            broad_paths.join("\n"),
+                            checked_lines.join("\n")
+                        ),
+                        potential_impact: "Other local users or compromised processes may be able to read or tamper with SSH/GPG private keys, and OpenSSH may refuse to use keys with loose permissions.".to_string(),
+                        recommended_action: "Restrict directory and private key modes: `chmod 700 ~/.ssh ~/.gnupg` (for directories that exist) and `chmod 600 ~/.ssh/id_* ~/.ssh/*.pem` (excluding `.pub` files).".to_string(),
+                        component: "ssh-gpg-keys".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "paths": broad_paths,
+                            "count": broad_paths.len()
+                        }),
+                    });
+                } else {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "LINUX_SSH_GPG_KEY_PERMISSIONS_OK".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "SSH and GPG key permissions are properly restricted".to_string(),
+                        description: "All inspected SSH/GPG directories and private key files restrict group and world access (0700/0600 or stricter).".to_string(),
+                        technical_evidence: checked_lines.join("\n"),
+                        potential_impact: "Private SSH and GPG key material is protected from other local users.".to_string(),
+                        recommended_action: "No action required.".to_string(),
+                        component: "ssh-gpg-keys".to_string(),
+                        requires_elevation: false,
+                        params: json!({ "checkedCount": checked_lines.len() }),
+                    });
+                }
+            }
         }
 
         // 5. Inspect /etc/sudoers and /etc/sudoers.d/* when privileged, or disclose limitation
@@ -427,6 +440,97 @@ pub(crate) fn find_nopasswd_lines(content: &str, source: &str) -> Vec<String> {
     found
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyPermissionEntry {
+    pub path: String,
+    pub mode: u32,
+    pub is_dir: bool,
+}
+
+pub(crate) fn is_ssh_private_key_filename(name: &str) -> bool {
+    if name.ends_with(".pub")
+        || name == "config"
+        || name.starts_with("known_hosts")
+        || name.starts_with("authorized_keys")
+    {
+        return false;
+    }
+    name.starts_with("id_") || name.ends_with(".pem")
+}
+
+fn collect_ssh_gpg_permission_entries(home: &Path) -> Vec<KeyPermissionEntry> {
+    let mut entries = Vec::new();
+
+    let ssh_dir = home.join(".ssh");
+    if ssh_dir.is_dir() {
+        if let Ok(meta) = fs::metadata(&ssh_dir) {
+            entries.push(KeyPermissionEntry {
+                path: ssh_dir.display().to_string(),
+                mode: meta.permissions().mode() & 0o777,
+                is_dir: true,
+            });
+        }
+        if let Ok(read_dir) = fs::read_dir(&ssh_dir) {
+            let mut key_paths: Vec<PathBuf> = read_dir
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .map(is_ssh_private_key_filename)
+                            .unwrap_or(false)
+                })
+                .collect();
+            key_paths.sort();
+
+            for path in key_paths {
+                if let Ok(meta) = fs::metadata(&path) {
+                    entries.push(KeyPermissionEntry {
+                        path: path.display().to_string(),
+                        mode: meta.permissions().mode() & 0o777,
+                        is_dir: false,
+                    });
+                }
+            }
+        }
+    }
+
+    let gnupg_dir = home.join(".gnupg");
+    if gnupg_dir.is_dir() {
+        if let Ok(meta) = fs::metadata(&gnupg_dir) {
+            entries.push(KeyPermissionEntry {
+                path: gnupg_dir.display().to_string(),
+                mode: meta.permissions().mode() & 0o777,
+                is_dir: true,
+            });
+        }
+    }
+
+    entries
+}
+
+pub(crate) fn evaluate_ssh_gpg_permissions(
+    entries: &[KeyPermissionEntry],
+) -> (Vec<String>, Vec<String>) {
+    let mut broad = Vec::new();
+    let mut checked = Vec::new();
+
+    for entry in entries {
+        let mode = entry.mode & 0o777;
+        checked.push(format!("{}: mode {mode:04o}", entry.path));
+        if (mode & 0o077) != 0 {
+            let expected = if entry.is_dir { "0700" } else { "0600" };
+            broad.push(format!(
+                "{} (mode {mode:04o}, expected {expected})",
+                entry.path
+            ));
+        }
+    }
+
+    (broad, checked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,5 +556,75 @@ mod tests {
         let hits = find_nopasswd_lines(sample, "/etc/sudoers.d/custom");
         assert_eq!(hits.len(), 1);
         assert!(hits[0].contains("alice"));
+    }
+
+    #[test]
+    fn classifies_ssh_private_key_filenames_accurately() {
+        assert!(is_ssh_private_key_filename("id_ed25519"));
+        assert!(is_ssh_private_key_filename("id_rsa"));
+        assert!(is_ssh_private_key_filename("prod.pem"));
+        assert!(!is_ssh_private_key_filename("id_ed25519.pub"));
+        assert!(!is_ssh_private_key_filename("config"));
+        assert!(!is_ssh_private_key_filename("known_hosts"));
+        assert!(!is_ssh_private_key_filename("known_hosts.old"));
+        assert!(!is_ssh_private_key_filename("authorized_keys"));
+        assert!(!is_ssh_private_key_filename("authorized_keys2"));
+    }
+
+    #[test]
+    fn flags_broad_ssh_and_gpg_key_permissions() {
+        let entries = vec![
+            KeyPermissionEntry {
+                path: "/home/alice/.ssh".to_string(),
+                mode: 0o755,
+                is_dir: true,
+            },
+            KeyPermissionEntry {
+                path: "/home/alice/.ssh/id_ed25519".to_string(),
+                mode: 0o600,
+                is_dir: false,
+            },
+            KeyPermissionEntry {
+                path: "/home/alice/.ssh/deploy.pem".to_string(),
+                mode: 0o644,
+                is_dir: false,
+            },
+            KeyPermissionEntry {
+                path: "/home/alice/.gnupg".to_string(),
+                mode: 0o700,
+                is_dir: true,
+            },
+        ];
+
+        let (broad, checked) = evaluate_ssh_gpg_permissions(&entries);
+        assert_eq!(checked.len(), 4);
+        assert_eq!(broad.len(), 2);
+        assert!(broad[0].contains("/home/alice/.ssh") && broad[0].contains("0755"));
+        assert!(broad[1].contains("/home/alice/.ssh/deploy.pem") && broad[1].contains("0644"));
+    }
+
+    #[test]
+    fn accepts_strict_ssh_and_gpg_key_permissions() {
+        let entries = vec![
+            KeyPermissionEntry {
+                path: "/home/alice/.ssh".to_string(),
+                mode: 0o700,
+                is_dir: true,
+            },
+            KeyPermissionEntry {
+                path: "/home/alice/.ssh/id_rsa".to_string(),
+                mode: 0o600,
+                is_dir: false,
+            },
+            KeyPermissionEntry {
+                path: "/home/alice/.gnupg".to_string(),
+                mode: 0o700,
+                is_dir: true,
+            },
+        ];
+
+        let (broad, checked) = evaluate_ssh_gpg_permissions(&entries);
+        assert!(broad.is_empty());
+        assert_eq!(checked.len(), 3);
     }
 }

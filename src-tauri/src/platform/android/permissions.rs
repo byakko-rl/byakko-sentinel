@@ -266,6 +266,154 @@ impl AuditCheck for PermissionsAudit {
             }
         }
 
+        // 7. Notification Listeners (`enabled_notification_listeners`)
+        let raw_notif_listeners = native
+            .as_ref()
+            .and_then(|t| {
+                t.enabled_notification_listeners.clone().or_else(|| {
+                    if t.notification_listeners_checked == Some(true) {
+                        Some(t.notification_listeners.join(":"))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .or_else(|| read_android_setting("secure", "enabled_notification_listeners"));
+
+        if let Some(raw_listeners) = raw_notif_listeners {
+            let (system_listeners, third_party_listeners) =
+                parse_notification_listeners(&raw_listeners);
+            if !third_party_listeners.is_empty() {
+                let third_party_str = third_party_listeners.join(", ");
+                let mut evidence = format!(
+                    "third_party ({}): {third_party_str}",
+                    third_party_listeners.len()
+                );
+                if !system_listeners.is_empty() {
+                    evidence.push_str(&format!(
+                        "; system ({}): {}",
+                        system_listeners.len(),
+                        system_listeners.join(", ")
+                    ));
+                }
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "AND_PERMISSIONS_NOTIFICATION_LISTENERS".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::Medium,
+                    status: FindingStatus::Warn,
+                    title: format!(
+                        "Third-party notification listeners active ({})",
+                        third_party_listeners.len()
+                    ),
+                    description: format!(
+                        "Detected {} third-party notification listener service(s) with access to incoming notifications: {third_party_str}.",
+                        third_party_listeners.len()
+                    ),
+                    technical_evidence: evidence,
+                    potential_impact: "Apps with Notification Access can read incoming SMS, 2FA/OTP codes, banking alerts, and private messages.".to_string(),
+                    recommended_action: "Review Settings -> Notifications -> Notification access and revoke access from any app that does not strictly need it.".to_string(),
+                    component: "notification-listeners".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "count": third_party_listeners.len(),
+                        "packages": third_party_str,
+                        "systemCount": system_listeners.len()
+                    }),
+                });
+            } else {
+                let evidence = if system_listeners.is_empty() {
+                    "enabled_notification_listeners=empty".to_string()
+                } else {
+                    format!(
+                        "third_party=0; system_only ({}): {}",
+                        system_listeners.len(),
+                        system_listeners.join(", ")
+                    )
+                };
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "AND_PERMISSIONS_NOTIFICATION_LISTENERS_OK".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "No third-party notification listeners active".to_string(),
+                    description: if system_listeners.is_empty() {
+                        "No enabled notification listener services were detected on this device.".to_string()
+                    } else {
+                        format!(
+                            "Only {} built-in system notification listener component(s) are active; no third-party notification listeners detected.",
+                            system_listeners.len()
+                        )
+                    },
+                    technical_evidence: evidence,
+                    potential_impact: "No third-party app has broad read access to incoming notifications or 2FA codes.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "notification-listeners".to_string(),
+                    requires_elevation: false,
+                    params: json!({
+                        "systemCount": system_listeners.len()
+                    }),
+                });
+            }
+        }
+
+        // 8. Screen Overlay apps (`SYSTEM_ALERT_WINDOW` via AppOpsManager)
+        if let Some(ref telemetry) = native {
+            let overlays_checked = telemetry.sideload_checked == Some(true)
+                || telemetry.user_apps_count.is_some()
+                || !telemetry.overlay_packages.is_empty();
+            if overlays_checked {
+                let overlays = normalize_overlay_packages(&telemetry.overlay_packages);
+                if !overlays.is_empty() {
+                    let packages_str = overlays.join(", ");
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_PERMISSIONS_OVERLAY_APPS".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: format!(
+                            "Third-party apps allowed to draw over other apps ({})",
+                            overlays.len()
+                        ),
+                        description: format!(
+                            "Detected {} third-party app(s) with SYSTEM_ALERT_WINDOW (Display over other apps) enabled: {packages_str}.",
+                            overlays.len()
+                        ),
+                        technical_evidence: format!(
+                            "SYSTEM_ALERT_WINDOW=MODE_ALLOWED ({}): {packages_str}",
+                            overlays.len()
+                        ),
+                        potential_impact: "Screen overlay privileges can be abused for tapjacking, invisible click interception, or fake login/phishing overlays over banking and system dialogs.".to_string(),
+                        recommended_action: "Review Settings -> Apps -> Special app access -> Display over other apps and revoke overlay permission from apps that do not require it.".to_string(),
+                        component: "overlay-apps".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": overlays.len(),
+                            "packages": packages_str
+                        }),
+                    });
+                } else {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_PERMISSIONS_OVERLAY_APPS_OK".to_string(),
+                        module: ModuleId::Permissions,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "No third-party screen overlay apps detected".to_string(),
+                        description: "No visible third-party apps currently hold active Display over other apps (SYSTEM_ALERT_WINDOW) permission.".to_string(),
+                        technical_evidence: "SYSTEM_ALERT_WINDOW=0".to_string(),
+                        potential_impact: "Reduces exposure to tapjacking and credential-harvesting overlay attacks.".to_string(),
+                        recommended_action: "No action required.".to_string(),
+                        component: "overlay-apps".to_string(),
+                        requires_elevation: false,
+                        params: json!({}),
+                    });
+                }
+            }
+        }
+
         ModuleResult {
             module: ModuleId::Permissions,
             status: ModuleExecutionStatus::Completed,
@@ -320,6 +468,35 @@ pub(crate) fn partition_device_admins(admins: &[String]) -> (Vec<String>, Vec<St
     (system, third_party)
 }
 
+pub(crate) fn parse_notification_listeners(raw: &str) -> (Vec<String>, Vec<String>) {
+    let mut system = Vec::new();
+    let mut third_party = Vec::new();
+    for entry in raw.split(':') {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+            continue;
+        }
+        if is_system_device_admin(trimmed) {
+            system.push(trimmed.to_string());
+        } else {
+            third_party.push(trimmed.to_string());
+        }
+    }
+    (system, third_party)
+}
+
+pub(crate) fn normalize_overlay_packages(packages: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for pkg in packages {
+        let trimmed = pkg.trim();
+        if trimmed.is_empty() || normalized.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        normalized.push(trimmed.to_string());
+    }
+    normalized
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,5 +515,36 @@ mod tests {
         assert_eq!(third_party.len(), 2);
         assert_eq!(third_party[0], "com.unknown.locker/.DeviceAdmin");
         assert_eq!(third_party[1], "org.mdm.corp/.CorpAdminReceiver");
+    }
+
+    #[test]
+    fn parses_and_partitions_notification_listeners() {
+        let (sys_empty, tp_empty) = parse_notification_listeners("");
+        assert!(sys_empty.is_empty());
+        assert!(tp_empty.is_empty());
+
+        let (sys_null, tp_null) = parse_notification_listeners("null");
+        assert!(sys_null.is_empty());
+        assert!(tp_null.is_empty());
+
+        let raw = "com.android.launcher3/com.android.launcher3.notification.NotificationListener:com.google.android.projection.gearhead/.NotifService:com.example.watch/.WatchNotifListener: :org.thirdparty.reader/.Service";
+        let (system, third_party) = parse_notification_listeners(raw);
+        assert_eq!(system.len(), 2);
+        assert_eq!(third_party.len(), 2);
+        assert_eq!(third_party[0], "com.example.watch/.WatchNotifListener");
+        assert_eq!(third_party[1], "org.thirdparty.reader/.Service");
+    }
+
+    #[test]
+    fn normalizes_overlay_packages_and_deduplicates() {
+        let raw = vec![
+            "  com.example.float  ".to_string(),
+            "".to_string(),
+            "com.example.float".to_string(),
+            "org.chat.bubbles".to_string(),
+        ];
+        let normalized = normalize_overlay_packages(&raw);
+        assert_eq!(normalized, vec!["com.example.float", "org.chat.bubbles"]);
+        assert!(normalize_overlay_packages(&[]).is_empty());
     }
 }

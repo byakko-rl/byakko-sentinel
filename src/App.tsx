@@ -190,7 +190,7 @@ function AppContent({
             <SettingsPage
               preferences={preferences}
               storageStats={storageStats}
-              appVersion={appInfo?.version ?? "0.6.4"}
+              appVersion={appInfo?.version ?? "0.7.0"}
               osFamily={osFamily}
               isTv={isTv}
               canUseDesktopRuntime={canRunAudit}

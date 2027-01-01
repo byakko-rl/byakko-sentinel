@@ -5,6 +5,8 @@ use crate::models::{
 };
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -197,6 +199,11 @@ impl AuditCheck for NetworkAudit {
             });
         }
 
+        // DNS-over-TLS audit (systemd-resolved)
+        if let Some(dot_finding) = audit_systemd_resolved_dot() {
+            findings.push(dot_finding);
+        }
+
         ModuleResult {
             module: ModuleId::Network,
             status,
@@ -377,6 +384,189 @@ fn well_known_port_hint(port: u16) -> Option<&'static str> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DnsOverTlsMode {
+    Yes,
+    Opportunistic,
+    No,
+    Unset,
+}
+
+fn audit_systemd_resolved_dot() -> Option<Finding> {
+    let main_conf = Path::new("/etc/systemd/resolved.conf");
+    let dropin_dir = Path::new("/etc/systemd/resolved.conf.d");
+    let stub_resolv = Path::new("/run/systemd/resolve/stub-resolv.conf");
+
+    let mut conf_paths: Vec<PathBuf> = Vec::new();
+    if main_conf.is_file() {
+        conf_paths.push(main_conf.to_path_buf());
+    }
+    if dropin_dir.is_dir() {
+        if let Ok(read_dir) = fs::read_dir(dropin_dir) {
+            let mut dropins: Vec<PathBuf> = read_dir
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("conf"))
+                .collect();
+            dropins.sort();
+            conf_paths.extend(dropins);
+        }
+    }
+
+    if conf_paths.is_empty() && !stub_resolv.exists() {
+        return None;
+    }
+
+    let mut loaded_files: Vec<(String, String)> = Vec::new();
+    for path in &conf_paths {
+        if let Ok(content) = fs::read_to_string(path) {
+            loaded_files.push((path.display().to_string(), content));
+        }
+    }
+
+    let refs: Vec<(&str, &str)> = loaded_files
+        .iter()
+        .map(|(p, c)| (p.as_str(), c.as_str()))
+        .collect();
+    let (mode, source_line) = parse_resolved_dns_over_tls(&refs);
+
+    let inspected_list = if loaded_files.is_empty() {
+        "Inspected: /run/systemd/resolve/stub-resolv.conf (present; no readable resolved.conf files)".to_string()
+    } else {
+        format!(
+            "Inspected files: {}",
+            loaded_files
+                .iter()
+                .map(|(p, _)| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+
+    let finding = match mode {
+        DnsOverTlsMode::Yes => Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "LINUX_DNS_OVER_TLS_ENABLED".to_string(),
+            module: ModuleId::Network,
+            severity: Severity::Informational,
+            status: FindingStatus::Pass,
+            title: "DNS-over-TLS is strictly enabled in systemd-resolved".to_string(),
+            description: "systemd-resolved is configured with `DNSOverTLS=yes`, encrypting DNS queries to upstream resolvers.".to_string(),
+            technical_evidence: format!(
+                "{}\nEffective directive: {}",
+                inspected_list,
+                source_line.as_deref().unwrap_or("DNSOverTLS=yes")
+            ),
+            potential_impact: "Protects DNS queries against passive eavesdropping and on-path tampering on untrusted networks.".to_string(),
+            recommended_action: "No action required.".to_string(),
+            component: "dns".to_string(),
+            requires_elevation: false,
+            params: json!({
+                "mode": "yes",
+                "source": source_line.unwrap_or_default()
+            }),
+        },
+        DnsOverTlsMode::Opportunistic => Finding {
+            id: Uuid::new_v4().to_string(),
+            rule_id: "LINUX_DNS_OVER_TLS_OPPORTUNISTIC".to_string(),
+            module: ModuleId::Network,
+            severity: Severity::Informational,
+            status: FindingStatus::Pass,
+            title: "DNS-over-TLS is enabled in opportunistic mode (systemd-resolved)".to_string(),
+            description: "systemd-resolved is configured with `DNSOverTLS=opportunistic`. Queries are encrypted when the upstream resolver supports DoT, but fall back to plaintext DNS if TLS fails.".to_string(),
+            technical_evidence: format!(
+                "{}\nEffective directive: {}",
+                inspected_list,
+                source_line.as_deref().unwrap_or("DNSOverTLS=opportunistic")
+            ),
+            potential_impact: "Improves DNS privacy when supported, though downgrade to plaintext remains possible on hostile networks.".to_string(),
+            recommended_action: "For strict encryption without plaintext fallback, configure a DoT-capable resolver and set `DNSOverTLS=yes` in `/etc/systemd/resolved.conf.d/`.".to_string(),
+            component: "dns".to_string(),
+            requires_elevation: false,
+            params: json!({
+                "mode": "opportunistic",
+                "source": source_line.unwrap_or_default()
+            }),
+        },
+        DnsOverTlsMode::No | DnsOverTlsMode::Unset => {
+            let effective_label = if mode == DnsOverTlsMode::No { "no" } else { "unset" };
+            Finding {
+                id: Uuid::new_v4().to_string(),
+                rule_id: "LINUX_DNS_OVER_TLS_DISABLED".to_string(),
+                module: ModuleId::Network,
+                severity: Severity::Low,
+                status: FindingStatus::Warn,
+                title: "DNS-over-TLS is not enabled in systemd-resolved".to_string(),
+                description: "systemd-resolved is active or configured, but `DNSOverTLS` is disabled or unset, so DNS queries are sent in plaintext by default.".to_string(),
+                technical_evidence: format!(
+                    "{}\nEffective directive: {}",
+                    inspected_list,
+                    source_line
+                        .as_deref()
+                        .unwrap_or("DNSOverTLS not set (defaults to no)")
+                ),
+                potential_impact: "DNS lookups can be observed or spoofed by local network observers, ISPs, or public Wi-Fi operators.".to_string(),
+                recommended_action: "Create a drop-in file under `/etc/systemd/resolved.conf.d/` (for example, `10-dot.conf`) with `[Resolve]` and `DNSOverTLS=yes` (with DoT-capable DNS servers) or `DNSOverTLS=opportunistic`, then restart `systemd-resolved`.".to_string(),
+                component: "dns".to_string(),
+                requires_elevation: false,
+                params: json!({ "mode": effective_label }),
+            }
+        }
+    };
+
+    Some(finding)
+}
+
+pub(crate) fn parse_resolved_dns_over_tls(
+    files: &[(&str, &str)],
+) -> (DnsOverTlsMode, Option<String>) {
+    let mut effective_mode = DnsOverTlsMode::Unset;
+    let mut effective_source: Option<String> = None;
+
+    for (path, content) in files {
+        let mut in_resolve_section = false;
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                in_resolve_section = line.eq_ignore_ascii_case("[Resolve]");
+                continue;
+            }
+            if !in_resolve_section {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim().eq_ignore_ascii_case("DNSOverTLS") {
+                    let val = v.trim();
+                    match val.to_ascii_lowercase().as_str() {
+                        "yes" | "true" | "1" => {
+                            effective_mode = DnsOverTlsMode::Yes;
+                            effective_source = Some(format!("{path}: DNSOverTLS={val}"));
+                        }
+                        "opportunistic" => {
+                            effective_mode = DnsOverTlsMode::Opportunistic;
+                            effective_source = Some(format!("{path}: DNSOverTLS={val}"));
+                        }
+                        "no" | "false" | "0" => {
+                            effective_mode = DnsOverTlsMode::No;
+                            effective_source = Some(format!("{path}: DNSOverTLS={val}"));
+                        }
+                        "" => {
+                            effective_mode = DnsOverTlsMode::Unset;
+                            effective_source = Some(format!("{path}: DNSOverTLS="));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    (effective_mode, effective_source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,5 +593,32 @@ tcp   LISTEN 0      4096   [::]:22            [::]:*
 
         assert_eq!(classify_bind_address(&parsed[2].address), BindScope::Multicast);
         assert_eq!(classify_bind_address(&parsed[3].address), BindScope::NetworkExposed);
+    }
+
+    #[test]
+    fn parses_resolved_dot_with_dropin_override() {
+        let main = "[Resolve]\n#DNSOverTLS=yes\nDNSOverTLS=no\n";
+        let dropin_a = "[Resolve]\nDNSOverTLS=opportunistic\n";
+        let dropin_b = "[Resolve]\nDNSOverTLS=yes\n";
+
+        let (mode, src) = parse_resolved_dns_over_tls(&[
+            ("/etc/systemd/resolved.conf", main),
+            ("/etc/systemd/resolved.conf.d/10-dot.conf", dropin_a),
+            ("/etc/systemd/resolved.conf.d/20-strict.conf", dropin_b),
+        ]);
+        assert_eq!(mode, DnsOverTlsMode::Yes);
+        assert!(src.as_deref().unwrap_or("").contains("20-strict.conf"));
+    }
+
+    #[test]
+    fn parses_resolved_dot_opportunistic_and_unset() {
+        let commented_only = "[Resolve]\n#DNSOverTLS=yes\n;DNSOverTLS=opportunistic\n";
+        let (mode_unset, _) =
+            parse_resolved_dns_over_tls(&[("/etc/systemd/resolved.conf", commented_only)]);
+        assert_eq!(mode_unset, DnsOverTlsMode::Unset);
+
+        let opp = "[Resolve]\nDNSOverTLS=opportunistic\n";
+        let (mode_opp, _) = parse_resolved_dns_over_tls(&[("/etc/systemd/resolved.conf", opp)]);
+        assert_eq!(mode_opp, DnsOverTlsMode::Opportunistic);
     }
 }

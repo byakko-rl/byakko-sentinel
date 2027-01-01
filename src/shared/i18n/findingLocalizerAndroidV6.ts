@@ -81,6 +81,85 @@ export function localizeAndroidV6FindingRu(
       };
     }
 
+    case "AND_PERMISSIONS_NOTIFICATION_LISTENERS": {
+      const count = numParam(p, "count");
+      const packages = strParam(p, "packages", "");
+      return {
+        title: `Активны сторонние слушатели уведомлений (${count})`,
+        description: packages
+          ? `Обнаружены сторонние службы с доступом к чтению уведомлений (${count}): ${packages}.`
+          : `Обнаружены сторонние службы с доступом к чтению уведомлений: ${count}.`,
+        potentialImpact:
+          "Приложения с доступом к уведомлениям могут читать входящие SMS, одноразовые коды 2FA/OTP, банковские оповещения и личные сообщения.",
+        recommendedAction:
+          "Откройте «Настройки -> Уведомления -> Доступ к уведомлениям» и отзовите разрешение у приложений, которым оно не требуется.",
+      };
+    }
+
+    case "AND_PERMISSIONS_NOTIFICATION_LISTENERS_OK": {
+      const systemCount = numParam(p, "systemCount");
+      return {
+        title: "Сторонние слушатели уведомлений не обнаружены",
+        description:
+          systemCount > 0
+            ? `Активны только встроенные системные службы уведомлений (${systemCount}); сторонних слушателей уведомлений нет.`
+            : "На устройстве не обнаружено активных служб с доступом к чтению уведомлений.",
+        potentialImpact:
+          "Ни одно стороннее приложение не имеет общего доступа к входящим уведомлениям и кодам 2FA.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
+
+    case "AND_PERMISSIONS_OVERLAY_APPS": {
+      const count = numParam(p, "count");
+      const packages = strParam(p, "packages", "");
+      return {
+        title: `Сторонние приложения с правом показа поверх других окон (${count})`,
+        description: packages
+          ? `Обнаружены сторонние приложения с активным разрешением SYSTEM_ALERT_WINDOW (${count}): ${packages}.`
+          : `Обнаружены сторонние приложения с активным разрешением SYSTEM_ALERT_WINDOW: ${count}.`,
+        potentialImpact:
+          "Право наложения окон поверх других приложений может использоваться для атак tapjacking, перехвата нажатий или показа поддельных окон входа поверх банковских и системных диалогов.",
+        recommendedAction:
+          "Откройте «Настройки -> Приложения -> Специальный доступ -> Поверх других приложений» и отключите разрешение для программ, которым оно не нужно.",
+      };
+    }
+
+    case "AND_PERMISSIONS_OVERLAY_APPS_OK":
+      return {
+        title: "Сторонние приложения с наложением поверх экрана не обнаружены",
+        description:
+          "Среди видимых сторонних приложений нет программ с активным разрешением показа поверх других окон (SYSTEM_ALERT_WINDOW).",
+        potentialImpact:
+          "Снижает риск атак tapjacking и фишинговых наложений для перехвата учетных данных.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "AND_APPS_UNKNOWN_INSTALLERS": {
+      const count = numParam(p, "count");
+      const packages = strParam(p, "packages", "");
+      return {
+        title: `Сторонние приложения с правом установки неизвестных APK (${count})`,
+        description: packages
+          ? `Обнаружены сторонние приложения с активным разрешением REQUEST_INSTALL_PACKAGES (${count}): ${packages}.`
+          : `Обнаружены сторонние приложения с активным разрешением REQUEST_INSTALL_PACKAGES: ${count}.`,
+        potentialImpact:
+          "Приложения с правом установки неизвестных пакетов могут инициировать установку сторонних или вредоносных APK при переходе по опасным ссылкам или компрометации.",
+        recommendedAction:
+          "Откройте «Настройки -> Приложения -> Специальный доступ -> Установка неизвестных приложений» и отзовите право у браузеров, мессенджеров и файловых менеджеров, когда оно не используется.",
+      };
+    }
+
+    case "AND_APPS_UNKNOWN_INSTALLERS_OK":
+      return {
+        title: "Сторонние приложения с правом установки неизвестных APK не обнаружены",
+        description:
+          "Среди видимых сторонних приложений нет программ с активным разрешением на установку неизвестных приложений (REQUEST_INSTALL_PACKAGES).",
+        potentialImpact:
+          "Снижает риск скрытой или случайной установки недоверенных APK из браузеров, мессенджеров и файловых менеджеров.",
+        recommendedAction: "Действий не требуется.",
+      };
+
     default:
       return null;
   }

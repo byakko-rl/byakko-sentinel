@@ -7,6 +7,7 @@ use crate::models::{
 };
 use crate::platform::windows::{parse_reg_dword, parse_reg_query_line};
 use serde_json::json;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -179,8 +180,56 @@ impl AuditCheck for PermissionsAudit {
             }
         }
 
+        // 4. SSH private key ACL hygiene in %USERPROFILE%\.ssh
+        match audit_ssh_key_permissions() {
+            SshKeyAuditOutcome::NoKeys => {}
+            SshKeyAuditOutcome::Broad { files, evidence } => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SSH_KEY_PERMISSIONS_BROAD".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::High,
+                    status: FindingStatus::Fail,
+                    title: format!(
+                        "Overly permissive ACLs on {} SSH private key file(s)",
+                        files.len()
+                    ),
+                    description: "One or more SSH private keys in `%USERPROFILE%\\.ssh` grant read or write permissions to broad Windows identities (Everyone, BUILTIN\\Users, or Authenticated Users).".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: "Other local users or low-privilege processes on this machine may be able to read or tamper with your SSH private keys.".to_string(),
+                    recommended_action: "Restrict private key ACLs to your account only via Command Prompt / PowerShell: `icacls \"%USERPROFILE%\\.ssh\\<key>\" /inheritance:r /grant:r \"%USERNAME%:R\"`.".to_string(),
+                    component: "ssh-keys".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "files": files, "count": files.len() }),
+                });
+            }
+            SshKeyAuditOutcome::Ok { files, evidence } => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SSH_KEY_PERMISSIONS_OK".to_string(),
+                    module: ModuleId::Permissions,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: format!(
+                        "SSH private key permissions are properly restricted ({} key file(s))",
+                        files.len()
+                    ),
+                    description: "All detected SSH private keys in `%USERPROFILE%\\.ssh` exclude broad identities (Everyone, BUILTIN\\Users, Authenticated Users) from read/write access.".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: "Private SSH keys are protected against unauthorized local access.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "ssh-keys".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "files": files, "count": files.len() }),
+                });
+            }
+            SshKeyAuditOutcome::Error(msg) => {
+                limitations.push(msg);
+            }
+        }
+
         let summary = format!(
-            "UAC, Guest account, and local Administrators group inspected. {} finding(s) recorded.",
+            "UAC, Guest account, local Administrators group, and SSH key ACLs inspected. {} finding(s) recorded.",
             findings.len()
         );
 
@@ -246,6 +295,255 @@ pub(crate) fn parse_admin_members(output: &str) -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SshKeyAce {
+    pub identity: String,
+    pub sid: Option<String>,
+    pub rights: String,
+    pub access_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SshKeyAclEntry {
+    pub file: String,
+    pub access: Vec<SshKeyAce>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SshKeyAuditOutcome {
+    NoKeys,
+    Broad {
+        files: Vec<String>,
+        evidence: String,
+    },
+    Ok {
+        files: Vec<String>,
+        evidence: String,
+    },
+    Error(String),
+}
+
+pub(crate) fn is_ssh_private_key_filename(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.ends_with(".pub")
+        || lower == "config"
+        || lower.starts_with("known_hosts")
+        || lower.starts_with("authorized_keys")
+    {
+        return false;
+    }
+    lower.starts_with("id_") || lower.ends_with(".pem")
+}
+
+fn find_local_ssh_private_keys() -> Vec<String> {
+    let Ok(profile) = std::env::var("USERPROFILE") else {
+        return Vec::new();
+    };
+    let ssh_dir = PathBuf::from(profile).join(".ssh");
+    let Ok(entries) = std::fs::read_dir(&ssh_dir) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if let Some(name) = entry.file_name().to_str() {
+            if is_ssh_private_key_filename(name) {
+                keys.push(name.to_string());
+            }
+        }
+    }
+    keys.sort();
+    keys
+}
+
+fn audit_ssh_key_permissions() -> SshKeyAuditOutcome {
+    let local_keys = find_local_ssh_private_keys();
+    if local_keys.is_empty() {
+        return SshKeyAuditOutcome::NoKeys;
+    }
+
+    let script = "$dir = Join-Path $env:USERPROFILE '.ssh'; if (Test-Path $dir) { Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | ForEach-Object { $acl = Get-Acl -LiteralPath $_.FullName -ErrorAction SilentlyContinue; if ($acl) { [PSCustomObject]@{ File=$_.Name; Access=@($acl.Access | ForEach-Object { $sid = ''; try { $sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch {}; [PSCustomObject]@{ Identity=$_.IdentityReference.Value; Sid=$sid; Rights=$_.FileSystemRights.ToString(); Type=$_.AccessControlType.ToString() } }) } } } | ConvertTo-Json -Depth 4 -Compress }";
+
+    let Ok(out) = run_readonly_powershell(script, Duration::from_secs(10)) else {
+        return SshKeyAuditOutcome::Error(
+            "Could not inspect ACL permissions for SSH private keys in %USERPROFILE%\\.ssh."
+                .to_string(),
+        );
+    };
+    if !out.success() {
+        return SshKeyAuditOutcome::Error(
+            "PowerShell Get-Acl failed while inspecting %USERPROFILE%\\.ssh private keys."
+                .to_string(),
+        );
+    }
+
+    let Some(entries) = parse_ssh_key_acls_json(&out.stdout) else {
+        return SshKeyAuditOutcome::Error(
+            "Could not parse Get-Acl JSON output for %USERPROFILE%\\.ssh private keys.".to_string(),
+        );
+    };
+
+    evaluate_ssh_key_acls(&entries)
+}
+
+pub(crate) fn parse_ssh_key_acls_json(json_str: &str) -> Option<Vec<SshKeyAclEntry>> {
+    let trimmed = json_str.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return Some(Vec::new());
+    }
+    let val = serde_json::from_str::<serde_json::Value>(trimmed).ok()?;
+    let items: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(arr) => arr.iter().collect(),
+        serde_json::Value::Object(_) => vec![&val],
+        _ => return None,
+    };
+
+    let mut entries = Vec::new();
+    for item in items {
+        let Some(file) = item
+            .get("File")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+
+        let access_items: Vec<&serde_json::Value> = match item.get("Access") {
+            Some(serde_json::Value::Array(arr)) => arr.iter().collect(),
+            Some(obj @ serde_json::Value::Object(_)) => vec![obj],
+            _ => Vec::new(),
+        };
+
+        let mut aces = Vec::new();
+        for ace in access_items {
+            let identity = ace
+                .get("Identity")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let sid = ace
+                .get("Sid")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let rights = ace
+                .get("Rights")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let access_type = ace
+                .get("Type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Allow")
+                .trim()
+                .to_string();
+            if !identity.is_empty() || sid.is_some() {
+                aces.push(SshKeyAce {
+                    identity,
+                    sid,
+                    rights,
+                    access_type,
+                });
+            }
+        }
+
+        entries.push(SshKeyAclEntry {
+            file: file.to_string(),
+            access: aces,
+        });
+    }
+
+    Some(entries)
+}
+
+fn is_broad_identity(identity: &str, sid: Option<&str>) -> bool {
+    if let Some(s) = sid {
+        // S-1-1-0 = Everyone, S-1-5-32-545 = BUILTIN\Users, S-1-5-11 = NT AUTHORITY\Authenticated Users
+        if matches!(s, "S-1-1-0" | "S-1-5-32-545" | "S-1-5-11") {
+            return true;
+        }
+    }
+    let lower = identity.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "everyone"
+            | "builtin\\users"
+            | "users"
+            | "authenticated users"
+            | "nt authority\\authenticated users"
+    )
+}
+
+fn grants_read_or_write(rights: &str) -> bool {
+    let lower = rights.to_ascii_lowercase();
+    lower.contains("fullcontrol")
+        || lower.contains("modify")
+        || lower.contains("read")
+        || lower.contains("write")
+        || lower.contains("genericall")
+        || lower.contains("genericread")
+        || lower.contains("genericwrite")
+}
+
+pub(crate) fn evaluate_ssh_key_acls(entries: &[SshKeyAclEntry]) -> SshKeyAuditOutcome {
+    let private_keys: Vec<&SshKeyAclEntry> = entries
+        .iter()
+        .filter(|e| is_ssh_private_key_filename(&e.file))
+        .collect();
+
+    if private_keys.is_empty() {
+        return SshKeyAuditOutcome::NoKeys;
+    }
+
+    let mut broad_files = Vec::new();
+    let mut broad_lines = Vec::new();
+    let mut checked_files = Vec::new();
+
+    for entry in &private_keys {
+        checked_files.push(entry.file.clone());
+        let mut offending = Vec::new();
+        for ace in &entry.access {
+            if !ace.access_type.eq_ignore_ascii_case("allow") && ace.access_type != "0" {
+                continue;
+            }
+            if is_broad_identity(&ace.identity, ace.sid.as_deref())
+                && grants_read_or_write(&ace.rights)
+            {
+                offending.push(format!("{} ({})", ace.identity, ace.rights));
+            }
+        }
+        if !offending.is_empty() {
+            broad_files.push(entry.file.clone());
+            broad_lines.push(format!("{}: {}", entry.file, offending.join(", ")));
+        }
+    }
+
+    if !broad_files.is_empty() {
+        SshKeyAuditOutcome::Broad {
+            files: broad_files,
+            evidence: broad_lines.join("\n"),
+        }
+    } else {
+        SshKeyAuditOutcome::Ok {
+            evidence: format!(
+                "Checked private keys in %USERPROFILE%\\.ssh: {}",
+                checked_files.join(", ")
+            ),
+            files: checked_files,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +553,81 @@ mod tests {
         let sample = "DESKTOP-01\\Administrator\r\nDESKTOP-01\\byakko\r\n";
         let members = parse_admin_members(sample);
         assert_eq!(members, vec!["DESKTOP-01\\Administrator", "DESKTOP-01\\byakko"]);
+    }
+
+    #[test]
+    fn identifies_ssh_private_key_filenames() {
+        assert!(is_ssh_private_key_filename("id_ed25519"));
+        assert!(is_ssh_private_key_filename("id_rsa"));
+        assert!(is_ssh_private_key_filename("prod-server.pem"));
+        assert!(!is_ssh_private_key_filename("id_ed25519.pub"));
+        assert!(!is_ssh_private_key_filename("id_rsa.pub"));
+        assert!(!is_ssh_private_key_filename("config"));
+        assert!(!is_ssh_private_key_filename("known_hosts"));
+        assert!(!is_ssh_private_key_filename("known_hosts.old"));
+        assert!(!is_ssh_private_key_filename("authorized_keys"));
+    }
+
+    #[test]
+    fn parses_and_evaluates_ssh_key_acls() {
+        // Broad ACL on id_ed25519, public key ignored
+        let broad_json = r#"[
+            {
+                "File": "id_ed25519",
+                "Access": [
+                    {"Identity": "DESKTOP-01\\byakko", "Sid": "S-1-5-21-1001", "Rights": "FullControl", "Type": "Allow"},
+                    {"Identity": "BUILTIN\\Users", "Sid": "S-1-5-32-545", "Rights": "ReadAndExecute, Synchronize", "Type": "Allow"}
+                ]
+            },
+            {
+                "File": "id_ed25519.pub",
+                "Access": [
+                    {"Identity": "Everyone", "Sid": "S-1-1-0", "Rights": "Read", "Type": "Allow"}
+                ]
+            }
+        ]"#;
+        let parsed = parse_ssh_key_acls_json(broad_json).expect("parsed");
+        match evaluate_ssh_key_acls(&parsed) {
+            SshKeyAuditOutcome::Broad { files, evidence } => {
+                assert_eq!(files, vec!["id_ed25519"]);
+                assert!(evidence.contains("BUILTIN\\Users"));
+            }
+            other => panic!("expected Broad, got {other:?}"),
+        }
+
+        // Locale-independent SID detection (e.g. Russian localized identity name with S-1-1-0)
+        let localized_json = r#"{
+            "File": "deploy.pem",
+            "Access": [
+                {"Identity": "Все", "Sid": "S-1-1-0", "Rights": "Read", "Type": "Allow"}
+            ]
+        }"#;
+        let parsed_loc = parse_ssh_key_acls_json(localized_json).expect("parsed");
+        assert!(matches!(
+            evaluate_ssh_key_acls(&parsed_loc),
+            SshKeyAuditOutcome::Broad { .. }
+        ));
+
+        // Restricted ACL + Deny rule on Everyone -> Ok
+        let restricted_json = r#"{
+            "File": "id_rsa",
+            "Access": [
+                {"Identity": "DESKTOP-01\\byakko", "Sid": "S-1-5-21-1001", "Rights": "FullControl", "Type": "Allow"},
+                {"Identity": "NT AUTHORITY\\SYSTEM", "Sid": "S-1-5-18", "Rights": "FullControl", "Type": "Allow"},
+                {"Identity": "Everyone", "Sid": "S-1-1-0", "Rights": "Read", "Type": "Deny"}
+            ]
+        }"#;
+        let parsed_ok = parse_ssh_key_acls_json(restricted_json).expect("parsed");
+        match evaluate_ssh_key_acls(&parsed_ok) {
+            SshKeyAuditOutcome::Ok { files, .. } => {
+                assert_eq!(files, vec!["id_rsa"]);
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
+
+        // Only non-private files -> NoKeys
+        let only_pub = r#"{"File": "config", "Access": []}"#;
+        let parsed_none = parse_ssh_key_acls_json(only_pub).expect("parsed");
+        assert_eq!(evaluate_ssh_key_acls(&parsed_none), SshKeyAuditOutcome::NoKeys);
     }
 }

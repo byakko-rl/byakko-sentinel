@@ -71,7 +71,45 @@ impl AuditCheck for NetworkAudit {
             }
         }
 
-        // 2. Enumerate listening sockets via `netstat -ano` and map PIDs via `tasklist /FO CSV /NH`
+        // 2. DNS-over-HTTPS (DoH) configuration check
+        match query_doh_status() {
+            DohState::Enabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_DOH_ENABLED".to_string(),
+                    module: ModuleId::Network,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "DNS-over-HTTPS (DoH) is enabled".to_string(),
+                    description: "Windows DNS client configuration indicates that encrypted DNS-over-HTTPS (DoH) is enabled globally or on at least one network interface.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Protects DNS queries against eavesdropping and tampering on local or public networks.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "dns-doh".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            DohState::NotEnabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_DOH_NOT_ENABLED".to_string(),
+                    module: ModuleId::Network,
+                    severity: Severity::Low,
+                    status: FindingStatus::Warn,
+                    title: "DNS-over-HTTPS (DoH) is not enabled".to_string(),
+                    description: "Windows DNS client settings do not show automatic DoH (`EnableAutoDoh=2`) or interface-specific `DohFlags` enabled.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Plaintext DNS queries can be observed or spoofed by observers on untrusted Wi-Fi or ISP networks.".to_string(),
+                    recommended_action: "Configure encrypted DNS in Settings -> Network & Internet -> DNS server assignment -> Encrypted preferred / DNS over HTTPS.".to_string(),
+                    component: "dns-doh".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+        }
+
+        // 3. Enumerate listening sockets via `netstat -ano` and map PIDs via `tasklist /FO CSV /NH`
         let pid_map = build_pid_process_map();
         let netstat_out = run_readonly_command(AllowedBinary::WinNetstat, &["-ano"]);
 
@@ -100,6 +138,67 @@ impl AuditCheck for NetworkAudit {
         }
 
         let sockets = parse_netstat_ano(&out.stdout, &pid_map);
+
+        // 4. WinRM / PowerShell Remoting check (service startup type + ports 5985/5986)
+        let winrm_start = query_reg_dword(
+            r"HKLM\SYSTEM\CurrentControlSet\Services\WinRM",
+            "Start",
+        );
+        match evaluate_winrm_state(&sockets, winrm_start) {
+            WinRmState::Listening {
+                ports,
+                has_http,
+                evidence,
+            } => {
+                let severity = if has_http {
+                    Severity::Medium
+                } else {
+                    Severity::Low
+                };
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_WINRM_LISTENING".to_string(),
+                    module: ModuleId::Network,
+                    severity,
+                    status: FindingStatus::Warn,
+                    title: format!(
+                        "WinRM / PowerShell Remoting is listening ({})",
+                        ports.join(", ")
+                    ),
+                    description: "Windows Remote Management (WinRM) is actively listening for remote administration connections on port 5985 (HTTP) and/or 5986 (HTTPS).".to_string(),
+                    technical_evidence: evidence,
+                    potential_impact: if has_http {
+                        "Unencrypted WinRM over HTTP (5985) and exposed remote management endpoints increase lateral movement risk if not strictly firewalled."
+                    } else {
+                        "Active WinRM remote management endpoints expand the administrative attack surface if remote PowerShell access is not needed."
+                    }
+                    .to_string(),
+                    recommended_action: "If PowerShell Remoting is not required, disable it via elevated PowerShell (`Disable-PSRemoting -Force`) or restrict WinRM firewall rules to trusted management subnets.".to_string(),
+                    component: "winrm".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "ports": ports, "hasHttp": has_http }),
+                });
+            }
+            WinRmState::Disabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_NETWORK_WINRM_DISABLED".to_string(),
+                    module: ModuleId::Network,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "WinRM / PowerShell Remoting is not listening".to_string(),
+                    description: "No listening WinRM sockets (5985/5986) were detected and the WinRM service is not configured for automatic startup.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Reduces remote administration attack surface on this workstation.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "winrm".to_string(),
+                    requires_elevation: false,
+                    params: json!({}),
+                });
+            }
+            WinRmState::ConfiguredAutoNotListening => {}
+        }
+
         let exposed: Vec<&ListeningSocket> = sockets.iter().filter(|s| !s.is_loopback).collect();
         let loopback: Vec<&ListeningSocket> = sockets.iter().filter(|s| s.is_loopback).collect();
 
@@ -340,6 +439,153 @@ pub(crate) fn evaluate_smbv1_state(
         SmbV1State::Enabled(ev)
     } else {
         SmbV1State::Disabled(ev)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WinRmState {
+    Listening {
+        ports: Vec<String>,
+        has_http: bool,
+        evidence: String,
+    },
+    Disabled(String),
+    ConfiguredAutoNotListening,
+}
+
+pub(crate) fn evaluate_winrm_state(
+    sockets: &[ListeningSocket],
+    winrm_start: Option<u32>,
+) -> WinRmState {
+    let winrm_sockets: Vec<&ListeningSocket> = sockets
+        .iter()
+        .filter(|s| s.port == 5985 || s.port == 5986)
+        .collect();
+
+    if !winrm_sockets.is_empty() {
+        let unique_ports: BTreeSet<String> = winrm_sockets
+            .iter()
+            .map(|s| format!("{}/{}", s.port, s.protocol))
+            .collect();
+        let ports: Vec<String> = unique_ports.into_iter().collect();
+        let has_http = winrm_sockets.iter().any(|s| s.port == 5985);
+        let socket_lines = winrm_sockets
+            .iter()
+            .map(|s| format_socket_line(s))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let evidence = format!(
+            "Services\\WinRM\\Start={:?}\nListening WinRM sockets:\n{}",
+            winrm_start, socket_lines
+        );
+        return WinRmState::Listening {
+            ports,
+            has_http,
+            evidence,
+        };
+    }
+
+    if winrm_start == Some(2) {
+        WinRmState::ConfiguredAutoNotListening
+    } else {
+        WinRmState::Disabled(format!(
+            "Services\\WinRM\\Start={:?}\nNo listening sockets on ports 5985/5986.",
+            winrm_start
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DohState {
+    Enabled(String),
+    NotEnabled(String),
+}
+
+fn query_doh_status() -> DohState {
+    let enable_auto_doh = query_reg_dword(
+        r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters",
+        "EnableAutoDoh",
+    );
+
+    let interface_entries = run_readonly_command(
+        AllowedBinary::WinReg,
+        &[
+            "query",
+            r"HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters",
+            "/s",
+            "/v",
+            "DohFlags",
+        ],
+    )
+    .ok()
+    .filter(|o| o.success())
+    .map(|o| parse_doh_interface_flags(&o.stdout))
+    .unwrap_or_default();
+
+    evaluate_doh_state(enable_auto_doh, &interface_entries)
+}
+
+fn parse_reg_u64(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        trimmed.parse::<u64>().ok()
+    }
+}
+
+pub(crate) fn parse_doh_interface_flags(output: &str) -> Vec<(String, u64)> {
+    let mut results = Vec::new();
+    let mut current_key = String::new();
+
+    for raw in output.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("HKEY_") || trimmed.starts_with("HKLM\\") {
+            current_key = trimmed.to_string();
+            continue;
+        }
+        if let Some((name, _rtype, val)) = parse_reg_query_line(raw) {
+            if name.eq_ignore_ascii_case("DohFlags") {
+                if let Some(flags) = parse_reg_u64(val) {
+                    results.push((current_key.clone(), flags));
+                }
+            }
+        }
+    }
+
+    results
+}
+
+pub(crate) fn evaluate_doh_state(
+    enable_auto_doh: Option<u32>,
+    interface_entries: &[(String, u64)],
+) -> DohState {
+    let active_interfaces: Vec<String> = interface_entries
+        .iter()
+        .filter(|(_, flags)| *flags > 0)
+        .map(|(key, flags)| format!("{key} (DohFlags=0x{flags:x})"))
+        .collect();
+
+    let ev = format!(
+        "Dnscache\\Parameters\\EnableAutoDoh={:?}\nInterfaceSpecificParameters active DohFlags entries: {}",
+        enable_auto_doh,
+        if active_interfaces.is_empty() {
+            "none".to_string()
+        } else {
+            active_interfaces.join("; ")
+        }
+    );
+
+    if enable_auto_doh == Some(2) || !active_interfaces.is_empty() {
+        DohState::Enabled(ev)
+    } else {
+        DohState::NotEnabled(ev)
     }
 }
 
@@ -591,5 +837,91 @@ Active Connections
         assert_eq!(other2.len(), 2);
         assert!(other2.iter().any(|s| s.port == 3306));
         assert!(other2.iter().any(|s| s.port == 6379));
+    }
+
+    #[test]
+    fn evaluates_winrm_listening_and_disabled_states() {
+        let mut pid_map = HashMap::new();
+        pid_map.insert(4, "System".to_string());
+
+        let netstat_http = "  TCP    0.0.0.0:5985           0.0.0.0:0              LISTENING       4\n";
+        let sockets_http = parse_netstat_ano(netstat_http, &pid_map);
+        match evaluate_winrm_state(&sockets_http, Some(2)) {
+            WinRmState::Listening {
+                ports, has_http, ..
+            } => {
+                assert_eq!(ports, vec!["5985/TCP"]);
+                assert!(has_http);
+            }
+            other => panic!("expected WinRmState::Listening, got {other:?}"),
+        }
+
+        let netstat_https = "  TCP    0.0.0.0:5986           0.0.0.0:0              LISTENING       4\n";
+        let sockets_https = parse_netstat_ano(netstat_https, &pid_map);
+        match evaluate_winrm_state(&sockets_https, Some(3)) {
+            WinRmState::Listening {
+                ports, has_http, ..
+            } => {
+                assert_eq!(ports, vec!["5986/TCP"]);
+                assert!(!has_http);
+            }
+            other => panic!("expected WinRmState::Listening (HTTPS), got {other:?}"),
+        }
+
+        // Not listening and Start=3 (Manual) or Start=4 (Disabled) -> Disabled
+        assert!(matches!(
+            evaluate_winrm_state(&[], Some(3)),
+            WinRmState::Disabled(_)
+        ));
+        assert!(matches!(
+            evaluate_winrm_state(&[], Some(4)),
+            WinRmState::Disabled(_)
+        ));
+        assert!(matches!(
+            evaluate_winrm_state(&[], None),
+            WinRmState::Disabled(_)
+        ));
+        // Start=2 (Auto) but currently not listening
+        assert_eq!(
+            evaluate_winrm_state(&[], Some(2)),
+            WinRmState::ConfiguredAutoNotListening
+        );
+    }
+
+    #[test]
+    fn parses_doh_interface_flags_and_evaluates_state() {
+        let reg_output = r#"
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\{1111-2222}\DohInterfaceSettings\Doh\1.1.1.1
+    DohFlags    REG_QWORD    0x1
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters\{1111-2222}\DohInterfaceSettings\Doh\8.8.8.8
+    DohFlags    REG_QWORD    0x0
+
+End of search: 2 match(es) found.
+"#;
+        let parsed = parse_doh_interface_flags(reg_output);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].1, 1);
+        assert_eq!(parsed[1].1, 0);
+
+        // Enabled via interface DohFlags
+        assert!(matches!(
+            evaluate_doh_state(Some(0), &parsed),
+            DohState::Enabled(_)
+        ));
+        // Enabled via global EnableAutoDoh=2
+        assert!(matches!(
+            evaluate_doh_state(Some(2), &[]),
+            DohState::Enabled(_)
+        ));
+        // Disabled when EnableAutoDoh != 2 and no active DohFlags
+        assert!(matches!(
+            evaluate_doh_state(Some(0), &[("iface".to_string(), 0)]),
+            DohState::NotEnabled(_)
+        ));
+        assert!(matches!(
+            evaluate_doh_state(None, &[]),
+            DohState::NotEnabled(_)
+        ));
     }
 }

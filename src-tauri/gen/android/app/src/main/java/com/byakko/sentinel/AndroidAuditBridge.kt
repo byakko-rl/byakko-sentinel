@@ -1,6 +1,7 @@
 package com.byakko.sentinel
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.app.UiModeManager
 import android.app.admin.DevicePolicyManager
@@ -39,6 +40,7 @@ object AndroidAuditBridge {
     private const val MAX_LOG_BYTES = 512L * 1024L
     private const val TRIM_KEEP_BYTES = 256 * 1024
     private const val MAX_MESSAGE_CHARS = 1000
+    private const val OPSTR_REQUEST_INSTALL_PACKAGES = "android:request_install_packages"
     private val logLock = Any()
 
     private val TRUSTED_APP_STORES = setOf(
@@ -225,11 +227,26 @@ object AndroidAuditBridge {
         root.put("accessibilityServices", accList)
 
         val notifListeners = JSONArray()
-        val rawNotif = safeSecureString(cr, "enabled_notification_listeners")
-        if (rawNotif != null) {
-            rawNotif.split(':').map { it.trim() }.filter { it.isNotEmpty() }.forEach { notifListeners.put(it) }
+        var notifReadOk = false
+        val rawNotifSetting: String? = try {
+            val v = Settings.Secure.getString(cr, "enabled_notification_listeners")
+            notifReadOk = true
+            v
+        } catch (t: Throwable) {
+            logEvent(context, "WARN", "enabled_notification_listeners telemetry failed: ${describeError(t)}")
+            null
+        }
+        val normalizedNotif = when {
+            !notifReadOk -> null
+            rawNotifSetting == null || rawNotifSetting.equals("null", ignoreCase = true) -> ""
+            else -> rawNotifSetting
+        }
+        if (normalizedNotif != null) {
+            root.put("enabledNotificationListeners", normalizedNotif)
+            normalizedNotif.split(':').map { it.trim() }.filter { it.isNotEmpty() }.forEach { notifListeners.put(it) }
             root.put("notificationListenersChecked", true)
         } else {
+            root.put("enabledNotificationListeners", JSONObject.NULL)
             root.put("notificationListenersChecked", false)
         }
         root.put("notificationListeners", notifListeners)
@@ -308,14 +325,17 @@ object AndroidAuditBridge {
         }
         if (hasGms != null) root.put("hasGms", hasGms)
 
-        // 7. Visible user-installed apps & install sources (sideload detection) via PackageManager
+        // 7. Visible user-installed apps, install sources & AppOps posture via PackageManager + AppOpsManager
+        val unknownSourceInstallers = JSONArray()
+        val overlayPackages = JSONArray()
         try {
             val pm = context.packageManager
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
             val apps = pm.getInstalledApplications(0)
-            val userPkgs = apps
+            val userAppInfos = apps
                 .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
-                .map { it.packageName }
-                .sorted()
+                .sortedBy { it.packageName }
+            val userPkgs = userAppInfos.map { it.packageName }
             root.put("userAppsCount", userPkgs.size)
             val sample = JSONArray()
             userPkgs.take(20).forEach { sample.put(it) }
@@ -323,7 +343,8 @@ object AndroidAuditBridge {
 
             val installersArr = JSONArray()
             val sideloadedArr = JSONArray()
-            for (pkg in userPkgs) {
+            for (appInfo in userAppInfos) {
+                val pkg = appInfo.packageName
                 val installer: String? = try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         val info = pm.getInstallSourceInfo(pkg)
@@ -348,6 +369,15 @@ object AndroidAuditBridge {
                 ) {
                     sideloadedArr.put(entry)
                 }
+
+                if (appOps != null && pkg !in TRUSTED_APP_STORES && pkg != context.packageName) {
+                    if (isAppOpAllowed(appOps, OPSTR_REQUEST_INSTALL_PACKAGES, appInfo.uid, pkg)) {
+                        unknownSourceInstallers.put(pkg)
+                    }
+                    if (isAppOpAllowed(appOps, AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, appInfo.uid, pkg)) {
+                        overlayPackages.put(pkg)
+                    }
+                }
             }
             root.put("sideloadChecked", true)
             root.put("userAppInstallers", installersArr)
@@ -356,6 +386,8 @@ object AndroidAuditBridge {
             root.put("sideloadChecked", false)
             logEvent(context, "WARN", "PackageManager inventory failed: ${describeError(t)}")
         }
+        root.put("unknownSourceInstallers", unknownSourceInstallers)
+        root.put("overlayPackages", overlayPackages)
 
         val jsonText = root.toString()
         try {
@@ -382,6 +414,20 @@ object AndroidAuditBridge {
 
     private fun safeSecureInt(cr: android.content.ContentResolver, key: String): Int =
         try { Settings.Secure.getInt(cr, key, -1) } catch (_: Throwable) { -1 }
+
+    private fun isAppOpAllowed(appOps: AppOpsManager, op: String, uid: Int, packageName: String): Boolean {
+        return try {
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(op, uid, packageName)
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(op, uid, packageName)
+            }
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Throwable) {
+            false
+        }
+    }
 }
 
 class ByakkoAndroidJsBridge(private val activity: MainActivity) {
@@ -486,7 +532,8 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
             "security" -> Settings.ACTION_SECURITY_SETTINGS
             "network" -> Settings.ACTION_WIRELESS_SETTINGS
             "apps" -> Settings.ACTION_APPLICATION_SETTINGS
-            "notifications" -> "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+            "notifications" -> Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+            "overlays" -> Settings.ACTION_MANAGE_OVERLAY_PERMISSION
             else -> Settings.ACTION_SETTINGS
         }
         return try {
@@ -498,15 +545,34 @@ class ByakkoAndroidJsBridge(private val activity: MainActivity) {
                     AndroidAuditBridge.logEvent(
                         activity.applicationContext,
                         "WARN",
-                        "openSystemSettings($section) fell back to ACTION_SETTINGS: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
+                        "openSystemSettings($section) fell back: ${t.javaClass.simpleName}: ${t.message ?: "unknown"}"
                     )
-                    try {
-                        activity.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (fallbackErr: Throwable) {
+                    val fallbackIntents = buildList {
+                        if (section == "overlays") {
+                            add(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", activity.packageName, null)
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                        add(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    var launched = false
+                    for (fallback in fallbackIntents) {
+                        try {
+                            activity.startActivity(fallback)
+                            launched = true
+                            break
+                        } catch (_: Throwable) {
+                            // Try next fallback
+                        }
+                    }
+                    if (!launched) {
                         AndroidAuditBridge.logEvent(
                             activity.applicationContext,
                             "ERROR",
-                            "openSystemSettings($section) fallback failed: ${fallbackErr.javaClass.simpleName}: ${fallbackErr.message ?: "unknown"}"
+                            "openSystemSettings($section) all fallbacks failed"
                         )
                     }
                 }

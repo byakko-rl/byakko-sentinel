@@ -269,6 +269,61 @@ impl AuditCheck for ApplicationsAudit {
                     });
                 }
             }
+
+            // 5. Unknown APK Installer apps (`REQUEST_INSTALL_PACKAGES` via AppOpsManager)
+            let installers_checked = telemetry.sideload_checked == Some(true)
+                || telemetry.user_apps_count.is_some()
+                || !telemetry.unknown_source_installers.is_empty();
+            if installers_checked {
+                checked_any = true;
+                let installers = normalize_unknown_installers(&telemetry.unknown_source_installers);
+                if !installers.is_empty() {
+                    let packages_str = installers.join(", ");
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_APPS_UNKNOWN_INSTALLERS".to_string(),
+                        module: ModuleId::Applications,
+                        severity: Severity::Medium,
+                        status: FindingStatus::Warn,
+                        title: format!(
+                            "Third-party apps allowed to install unknown APKs ({})",
+                            installers.len()
+                        ),
+                        description: format!(
+                            "Detected {} third-party app(s) with active Install unknown apps (REQUEST_INSTALL_PACKAGES) permission: {packages_str}.",
+                            installers.len()
+                        ),
+                        technical_evidence: format!(
+                            "REQUEST_INSTALL_PACKAGES=MODE_ALLOWED ({}): {packages_str}",
+                            installers.len()
+                        ),
+                        potential_impact: "Apps permitted to install unknown APKs can trigger drive-by or silent-style APK installation prompts if compromised or abused by malicious links.".to_string(),
+                        recommended_action: "Review Settings -> Apps -> Special app access -> Install unknown apps and revoke permission from browsers, messengers, and file managers when not actively needed.".to_string(),
+                        component: "unknown-installers".to_string(),
+                        requires_elevation: false,
+                        params: json!({
+                            "count": installers.len(),
+                            "packages": packages_str
+                        }),
+                    });
+                } else {
+                    findings.push(Finding {
+                        id: Uuid::new_v4().to_string(),
+                        rule_id: "AND_APPS_UNKNOWN_INSTALLERS_OK".to_string(),
+                        module: ModuleId::Applications,
+                        severity: Severity::Informational,
+                        status: FindingStatus::Pass,
+                        title: "No third-party apps allowed to install unknown APKs".to_string(),
+                        description: "No visible third-party apps currently hold active Install unknown apps (REQUEST_INSTALL_PACKAGES) permission.".to_string(),
+                        technical_evidence: "REQUEST_INSTALL_PACKAGES=0".to_string(),
+                        potential_impact: "Reduces the risk of drive-by or unauthorized APK installations from browsers, messengers, or file managers.".to_string(),
+                        recommended_action: "No action required.".to_string(),
+                        component: "unknown-installers".to_string(),
+                        requires_elevation: false,
+                        params: json!({}),
+                    });
+                }
+            }
         }
 
         if !checked_any {
@@ -379,6 +434,24 @@ pub(crate) fn classify_sideloaded_packages(
     (sideloaded, self_entry)
 }
 
+pub(crate) fn normalize_unknown_installers(packages: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for pkg in packages {
+        let trimmed = pkg.trim();
+        if trimmed.is_empty()
+            || is_trusted_app_store(trimmed)
+            || trimmed.eq_ignore_ascii_case(SELF_PACKAGE_NAME)
+            || normalized
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
+            continue;
+        }
+        normalized.push(trimmed.to_string());
+    }
+    normalized
+}
+
 pub(crate) fn parse_pm_list_packages(output: &str) -> Vec<String> {
     output
         .lines()
@@ -465,5 +538,23 @@ mod tests {
             self_entry.as_ref().map(|e| e.package_name.as_str()),
             Some("com.byakko.sentinel")
         );
+    }
+
+    #[test]
+    fn normalizes_unknown_installers_and_excludes_trusted_stores_and_self() {
+        let raw = vec![
+            "com.android.vending".to_string(),
+            "com.byakko.sentinel".to_string(),
+            "  org.telegram.messenger  ".to_string(),
+            "org.telegram.messenger".to_string(),
+            "".to_string(),
+            "com.android.chrome".to_string(),
+        ];
+        let installers = normalize_unknown_installers(&raw);
+        assert_eq!(
+            installers,
+            vec!["org.telegram.messenger", "com.android.chrome"]
+        );
+        assert!(normalize_unknown_installers(&[]).is_empty());
     }
 }

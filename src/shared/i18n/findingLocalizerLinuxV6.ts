@@ -340,6 +340,94 @@ export function localizeLinuxV6FindingRu(
       };
     }
 
+    // === PERMISSIONS: SSH & GPG KEY HYGIENE (v0.7.0) ===
+    case "LINUX_SSH_GPG_KEY_PERMISSIONS_BROAD": {
+      const count = numParam(p, "count");
+      return {
+        title: `Слишком широкие права доступа к ключам SSH/GPG (объектов: ${count})`,
+        description:
+          "Один или несколько каталогов SSH/GPG или файлов закрытых ключей имеют права доступа для группы или остальных пользователей (установлены биты из маски 0077).",
+        potentialImpact:
+          "Другие локальные пользователи или скомпрометированные процессы могут прочитать или изменить закрытые ключи SSH/GPG, а OpenSSH может отказаться использовать ключи со слабыми правами.",
+        recommendedAction:
+          "Ограничьте права доступа к каталогам и закрытым ключам: `chmod 700 ~/.ssh ~/.gnupg` (для существующих каталогов) и `chmod 600 ~/.ssh/id_* ~/.ssh/*.pem` (кроме файлов `.pub`).",
+      };
+    }
+
+    case "LINUX_SSH_GPG_KEY_PERMISSIONS_OK": {
+      const checkedCount = numParam(p, "checkedCount");
+      return {
+        title: `Права доступа к ключам SSH и GPG настроены строго (проверено: ${checkedCount})`,
+        description:
+          "Все проверенные каталоги SSH/GPG и файлы закрытых ключей ограничивают доступ для группы и остальных пользователей (0700/0600 или строже).",
+        potentialImpact:
+          "Закрытые ключи SSH и GPG защищены от доступа других локальных пользователей.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
+
+    // === NETWORK: DNS-OVER-TLS (systemd-resolved, v0.7.0) ===
+    case "LINUX_DNS_OVER_TLS_ENABLED":
+      return {
+        title: "DNS-over-TLS строго включён в systemd-resolved",
+        description:
+          "В конфигурации systemd-resolved задано `DNSOverTLS=yes`, поэтому DNS-запросы к вышестоящим серверам шифруются по TLS.",
+        potentialImpact:
+          "Защищает DNS-запросы от пассивного перехвата и подмены в недоверенных сетях.",
+        recommendedAction: "Действий не требуется.",
+      };
+
+    case "LINUX_DNS_OVER_TLS_OPPORTUNISTIC":
+      return {
+        title: "DNS-over-TLS включён в режиме opportunistic (systemd-resolved)",
+        description:
+          "В systemd-resolved задано `DNSOverTLS=opportunistic`: запросы шифруются при поддержке DoT сервером, но при сбое TLS выполняется откат на открытый DNS.",
+        potentialImpact:
+          "Повышает приватность DNS при наличии поддержки, однако в враждебной сети возможен принудительный откат на незашифрованный DNS.",
+        recommendedAction:
+          "Для строгого шифрования без отката укажите DNS-серверы с поддержкой DoT и задайте `DNSOverTLS=yes` в `/etc/systemd/resolved.conf.d/`.",
+      };
+
+    case "LINUX_DNS_OVER_TLS_DISABLED": {
+      const mode = strParam(p, "mode", "unset");
+      return {
+        title: `DNS-over-TLS не включён в systemd-resolved (режим: ${mode})`,
+        description:
+          "Служба systemd-resolved настроена или активна, но директива `DNSOverTLS` отключена или не задана: DNS-запросы отправляются в открытом виде.",
+        potentialImpact:
+          "DNS-запросы могут просматриваться или подменяться в локальной сети, у провайдера или в публичном Wi-Fi.",
+        recommendedAction:
+          "Создайте drop-in файл в `/etc/systemd/resolved.conf.d/` (например, `10-dot.conf`) с секцией `[Resolve]` и параметром `DNSOverTLS=yes` (для DoT-серверов) или `DNSOverTLS=opportunistic`, затем перезапустите `systemd-resolved`.",
+      };
+    }
+
+    // === STARTUP: CRON & USER SYSTEMD TIMERS (v0.7.0) ===
+    case "LINUX_STARTUP_CRON_SUSPICIOUS": {
+      const count = numParam(p, "count");
+      return {
+        title: `Обнаружены подозрительные команды в задачах cron/таймерах: ${count}`,
+        description:
+          "Одна или несколько записей в `/etc/crontab`, `/etc/cron.d/*` или пользовательских таймерах systemd содержат загрузку скриптов в оболочку (`curl`/`wget | sh`), запуск из временных каталогов (`/tmp/`, `/dev/shm/`, `/var/tmp/`) или декодирование `base64 -d`.",
+        potentialImpact:
+          "Планировщик задач может использоваться для скрытого закрепления в системе или автоматического запуска непроверенного кода.",
+        recommendedAction:
+          "Проверьте каждый указанный файл cron или пользовательский юнит systemd (`.timer`/`.service`) и удалите либо замените непроверенные команды.",
+      };
+    }
+
+    case "LINUX_STARTUP_CRON_OK": {
+      const sourcesCount = numParam(p, "sourcesCount");
+      const entriesCount = numParam(p, "entriesCount");
+      return {
+        title: `Задачи cron и пользовательские таймеры systemd проверены (источников: ${sourcesCount}, команд: ${entriesCount})`,
+        description:
+          "В доступных для чтения системных файлах cron и пользовательских таймерах systemd не найдено подозрительных шаблонов запуска.",
+        potentialImpact:
+          "Типовые признаки скрытого закрепления в проверенных задачах планировщика не обнаружены.",
+        recommendedAction: "Действий не требуется.",
+      };
+    }
+
     default:
       return null;
   }

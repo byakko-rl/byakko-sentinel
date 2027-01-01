@@ -104,6 +104,12 @@ pub(crate) struct AndroidNativeTelemetry {
     pub device_admins_checked: Option<bool>,
     #[serde(default)]
     pub device_admins: Vec<String>,
+    #[serde(rename = "enabledNotificationListeners", default)]
+    pub enabled_notification_listeners: Option<String>,
+    #[serde(rename = "unknownSourceInstallers", default)]
+    pub unknown_source_installers: Vec<String>,
+    #[serde(rename = "overlayPackages", default)]
+    pub overlay_packages: Vec<String>,
 }
 
 /// Reads the live JSON telemetry snapshot written by `AndroidAuditBridge.kt` inside the app's dataDir
@@ -409,5 +415,21 @@ mod tests {
         assert_eq!(parsed.vpn_active, Some(true));
         assert_eq!(parsed.adb_enabled, Some(0));
         assert_eq!(parsed.device_secure, Some(true));
+        assert_eq!(parsed.enabled_notification_listeners, None);
+        assert!(parsed.unknown_source_installers.is_empty());
+        assert!(parsed.overlay_packages.is_empty());
+
+        let v7_json = r#"{
+            "enabledNotificationListeners": "com.android.systemui/.Notif:com.example.reader/.Listener",
+            "unknownSourceInstallers": ["com.example.browser"],
+            "overlayPackages": ["com.example.overlay"]
+        }"#;
+        let v7: AndroidNativeTelemetry = serde_json::from_str(v7_json).expect("valid v0.7 json");
+        assert_eq!(
+            v7.enabled_notification_listeners.as_deref(),
+            Some("com.android.systemui/.Notif:com.example.reader/.Listener")
+        );
+        assert_eq!(v7.unknown_source_installers, vec!["com.example.browser"]);
+        assert_eq!(v7.overlay_packages, vec!["com.example.overlay"]);
     }
 }

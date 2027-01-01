@@ -73,6 +73,7 @@ impl AuditCheck for SecurityConfigAudit {
 
         // 2. Microsoft Defender Antivirus (Real-Time Protection, Tamper Protection, Signatures)
         //    + Third-party AV fallback via SecurityCenter2 (prevents false Critical when Kaspersky/ESET/Bitdefender etc. is active)
+        let mut third_party_av_active = false;
         match query_defender_status() {
             Some(def) => {
                 let rtp_on = def.real_time_protection_enabled.unwrap_or(false);
@@ -93,6 +94,7 @@ impl AuditCheck for SecurityConfigAudit {
                         .collect();
 
                     if !active_third_party.is_empty() {
+                        third_party_av_active = true;
                         let names: Vec<String> = active_third_party
                             .iter()
                             .map(|av| av.display_name.clone())
@@ -211,6 +213,7 @@ impl AuditCheck for SecurityConfigAudit {
                     .collect();
 
                 if !active_third_party.is_empty() {
+                    third_party_av_active = true;
                     let names: Vec<String> = active_third_party
                         .iter()
                         .map(|av| av.display_name.clone())
@@ -252,6 +255,66 @@ impl AuditCheck for SecurityConfigAudit {
                     );
                 }
             }
+        }
+
+        // 2b. Ransomware Protection (Controlled Folder Access)
+        let cfa_reg = query_reg_dword(
+            r"HKLM\SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access",
+            "EnableControlledFolderAccess",
+        );
+        match evaluate_controlled_folder_access_state(cfa_reg, third_party_av_active) {
+            ControlledFolderAccessState::Enabled(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_CONTROLLED_FOLDER_ACCESS_ENABLED".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Informational,
+                    status: FindingStatus::Pass,
+                    title: "Ransomware protection (Controlled Folder Access) is enabled".to_string(),
+                    description: "Windows Defender Controlled Folder Access is active (`EnableControlledFolderAccess=1`), blocking unauthorized apps from modifying protected user folders.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Helps prevent ransomware and untrusted binaries from encrypting documents, photos, and other protected directories.".to_string(),
+                    recommended_action: "No action required.".to_string(),
+                    component: "defender-cfa".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "mode": 1 }),
+                });
+            }
+            ControlledFolderAccessState::Audit(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_CONTROLLED_FOLDER_ACCESS_AUDIT".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Low,
+                    status: FindingStatus::Warn,
+                    title: "Ransomware protection (Controlled Folder Access) is in audit-only mode".to_string(),
+                    description: "Controlled Folder Access is set to audit mode (`EnableControlledFolderAccess=2`), logging suspicious file modifications without blocking them.".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Ransomware attempts against protected folders will only be logged and not actively blocked.".to_string(),
+                    recommended_action: "Switch Controlled Folder Access from audit mode to enabled in Windows Security -> Virus & threat protection -> Ransomware protection.".to_string(),
+                    component: "defender-cfa".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "mode": 2 }),
+                });
+            }
+            ControlledFolderAccessState::Off(ev) => {
+                findings.push(Finding {
+                    id: Uuid::new_v4().to_string(),
+                    rule_id: "WIN_SEC_CONTROLLED_FOLDER_ACCESS_OFF".to_string(),
+                    module: ModuleId::SecurityConfig,
+                    severity: Severity::Low,
+                    status: FindingStatus::Warn,
+                    title: "Ransomware protection (Controlled Folder Access) is not enabled".to_string(),
+                    description: "Windows Defender Controlled Folder Access is disabled or not configured (`EnableControlledFolderAccess=0` or absent).".to_string(),
+                    technical_evidence: ev,
+                    potential_impact: "Untrusted applications and ransomware can modify files in standard user folders without folder-level blocking.".to_string(),
+                    recommended_action: "Enable Controlled Folder Access in Windows Security -> Virus & threat protection -> Ransomware protection.".to_string(),
+                    component: "defender-cfa".to_string(),
+                    requires_elevation: false,
+                    params: json!({ "mode": cfa_reg.unwrap_or(0) }),
+                });
+            }
+            ControlledFolderAccessState::SkippedThirdPartyAv => {}
         }
 
         // 3. BitLocker / Device Encryption on System Drive (often requires Administrator)
@@ -561,7 +624,7 @@ impl AuditCheck for SecurityConfigAudit {
         }
 
         let summary = format!(
-            "Windows Defender, BitLocker, Secure Boot, SmartScreen, LSA, HVCI, and TPM inspected. {} finding(s) recorded.",
+            "Windows Defender, Controlled Folder Access, BitLocker, Secure Boot, SmartScreen, LSA, HVCI, and TPM inspected. {} finding(s) recorded.",
             findings.len()
         );
 
@@ -647,6 +710,36 @@ pub(crate) fn parse_third_party_antivirus_json(json_str: &str) -> Vec<ThirdParty
         });
     }
     out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ControlledFolderAccessState {
+    Enabled(String),
+    Audit(String),
+    Off(String),
+    SkippedThirdPartyAv,
+}
+
+pub(crate) fn evaluate_controlled_folder_access_state(
+    reg_value: Option<u32>,
+    third_party_av_active: bool,
+) -> ControlledFolderAccessState {
+    let key_path = r"HKLM\SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access\EnableControlledFolderAccess";
+    match reg_value {
+        Some(1) => ControlledFolderAccessState::Enabled(format!("{key_path} = 1 (Enabled)")),
+        Some(2) => ControlledFolderAccessState::Audit(format!("{key_path} = 2 (Audit mode)")),
+        other => {
+            if third_party_av_active {
+                ControlledFolderAccessState::SkippedThirdPartyAv
+            } else {
+                let label = match other {
+                    Some(v) => format!("{key_path} = {v}"),
+                    None => format!("{key_path} = <absent>"),
+                };
+                ControlledFolderAccessState::Off(label)
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1194,5 +1287,37 @@ mod tests {
             Some(1),
         );
         assert!(matches!(denied, TpmState::ElevationRequired(_)));
+    }
+
+    #[test]
+    fn evaluates_controlled_folder_access_states() {
+        assert!(matches!(
+            evaluate_controlled_folder_access_state(Some(1), false),
+            ControlledFolderAccessState::Enabled(_)
+        ));
+        assert!(matches!(
+            evaluate_controlled_folder_access_state(Some(1), true),
+            ControlledFolderAccessState::Enabled(_)
+        ));
+        assert!(matches!(
+            evaluate_controlled_folder_access_state(Some(2), false),
+            ControlledFolderAccessState::Audit(_)
+        ));
+        assert!(matches!(
+            evaluate_controlled_folder_access_state(Some(0), false),
+            ControlledFolderAccessState::Off(_)
+        ));
+        assert!(matches!(
+            evaluate_controlled_folder_access_state(None, false),
+            ControlledFolderAccessState::Off(_)
+        ));
+        assert_eq!(
+            evaluate_controlled_folder_access_state(Some(0), true),
+            ControlledFolderAccessState::SkippedThirdPartyAv
+        );
+        assert_eq!(
+            evaluate_controlled_folder_access_state(None, true),
+            ControlledFolderAccessState::SkippedThirdPartyAv
+        );
     }
 }
