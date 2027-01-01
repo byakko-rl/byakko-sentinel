@@ -158,7 +158,11 @@ npm run tauri build
 Byakko Sentinel is built in the open with zero telemetry and zero ads.
 If you find it useful:
 - ⭐ **Star this repository** on GitHub to help others discover it.
-- 🐛 **Report bugs or suggest checks** in [GitHub Issues](https://github.com/byakko-rl/byakko-sentinel/issues) — you can attach an exported local `diagnostics.log` (`.txt`) from *Settings* or *Reports* to help reproduce edge cases.
+- 🐛 **Report bugs or suggest checks** via [GitHub Issues](https://github.com/byakko-rl/byakko-sentinel/issues) or our [no-account Feedback Form](https://byakko-rl.github.io/feedback/sentinel/) (you can attach an exported local `diagnostics.log` `.txt` from *Settings* or *Reports* to help reproduce edge cases).
+- ☕ **Voluntary support** (100% optional, all features stay free and open-source):
+  - **Support page:** [byakko-rl.github.io/support](https://byakko-rl.github.io/support/)
+  - **Boosty:** [boosty.to/byakko.rl](https://boosty.to/byakko.rl)
+  - **Crypto (ETH / USDT / USDC: Ethereum, Arbitrum, Polygon, Base, BNB Chain):** `0x633EE50577A4954a72388D4675A90DfF9FBEd82A`
 
 ## License & Brand Notice
 

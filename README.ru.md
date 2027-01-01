@@ -155,10 +155,14 @@ npm run tauri build
 
 ## Поддержка и обратная связь
 
-Byakko Sentinel развивается открыто — без телеметрии, рекламы и скрытых подписок.
+Byakko Sentinel развивается открыто: без телеметрии, рекламы и скрытых подписок.
 Если проект оказался вам полезен:
-- ⭐ **Поставьте звёздочку** репозиторию на GitHub — это помогает другим людям найти проект.
-- 🐛 **Сообщите об ошибке или предложите проверку** в [GitHub Issues](https://github.com/byakko-rl/byakko-sentinel/issues) — при необходимости приложите локальный файл диагностики `diagnostics.log` (`.txt`), выгруженный в разделе *Настройки* или *Отчёты*.
+- ⭐ **Поставьте звёздочку** репозиторию на GitHub, это помогает другим людям найти проект.
+- 🐛 **Сообщите об ошибке или предложите проверку** в [GitHub Issues](https://github.com/byakko-rl/byakko-sentinel/issues) или через [форму обратной связи без регистрации](https://byakko-rl.github.io/feedback/sentinel/) (при необходимости приложите локальный файл диагностики `diagnostics.log` `.txt`, выгруженный в разделе *Настройки* или *Отчёты*).
+- ☕ **Добровольная поддержка** (100% по желанию, все функции остаются бесплатными и открытыми):
+  - **Страница поддержки:** [byakko-rl.github.io/support](https://byakko-rl.github.io/support/)
+  - **Boosty (карты РФ / СБП / донат):** [boosty.to/byakko.rl](https://boosty.to/byakko.rl)
+  - **Криптовалюта (ETH / USDT / USDC: Ethereum, Arbitrum, Polygon, Base, BNB Chain):** `0x633EE50577A4954a72388D4675A90DfF9FBEd82A`
 
 ## Лицензия и защита бренда (License & Brand Notice)
 
